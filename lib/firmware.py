@@ -105,10 +105,12 @@ FIRMWARE_FALLBACK = {
 }
 
 # URLs de firmware alternativo
+# Rescue OS v1.1 se distribuye como adjunto de note.com (no hay release en GitHub).
+# El ZIP contiene firmware.bin y bootloader-bin/x4pro_custom_idf601_bootloader.bin
 RESCUE_OS_URLS = {
     "x4_pro": {
-        "zip": "https://github.com/Snouzy/xteink-x4p-rescue/releases/latest/download/rescue-os-x4pro-v1.1.zip",
-        "bootloader": "https://github.com/Snouzy/xteink-x4p-rescue/releases/latest/download/rescue-bootloader-x4pro.bin",
+        "zip": "https://note.com/api/v2/attachments/download/76e13b99b10e57bdcf65ae3b8ea050e5",
+        "version": "v1.1",
     },
 }
 
@@ -129,16 +131,16 @@ XOTA_METADATA_SKIP = 182
 def query_firmware_api(model: str, region: str = "en") -> dict:
     """
     Consultar la API de XTEINK para obtener información de firmware.
-    
+
     Args:
         model: 'x4_pro', 'x4', 'x3'
         region: 'en' o 'ch'
-    
+
     Returns:
         dict con version, download_url, size, sha256, etc.
     """
     config = API_PRODUCTION[model]
-    
+
     # Seleccionar URL según región
     if "url" in config:
         # X4 Pro: solo una URL
@@ -147,14 +149,14 @@ def query_firmware_api(model: str, region: str = "en") -> dict:
         # X4/X3: URL según región
         url_key = "url_en" if region == "en" else "url_ch"
         url = config[url_key]
-    
+
     # Construir query string
     params = dict(config["params"])
     params["lng"] = region
-    
+
     query_string = "&".join(f"{k}={v}" for k, v in params.items())
     full_url = f"{url}?{query_string}"
-    
+
     # Hacer request
     try:
         req = urllib.request.Request(full_url, headers={"User-Agent": "xteink-fw/1.0"})
@@ -162,29 +164,29 @@ def query_firmware_api(model: str, region: str = "en") -> dict:
             data = json.loads(resp.read().decode("utf-8"))
     except Exception as e:
         raise RuntimeError(f"Error consultando API: {e}")
-    
+
     if "data" not in data or data["data"] is None:
         raise RuntimeError("API no devolvió datos de firmware")
-    
+
     return data["data"]
 
 
 def download_file(url: str, output_path: str, expected_size: int = 0, expected_sha256: str = None) -> str:
     """
     Descargar un archivo desde URL.
-    
+
     Args:
         url: URL a descargar
         output_path: Ruta de salida
         expected_size: Tamaño esperado en bytes (0 = no verificar)
         expected_sha256: SHA256 esperado (None = no verificar)
-    
+
     Returns:
         Ruta del archivo descargado
     """
     print(f"  Descargando: {url}")
     print(f"  Guardando en: {output_path}")
-    
+
     # Descargar con progreso
     def _progress(block_num, block_size, total_size):
         downloaded = block_num * block_size
@@ -196,20 +198,20 @@ def download_file(url: str, output_path: str, expected_size: int = 0, expected_s
         else:
             mb_downloaded = downloaded / 1024 / 1024
             print(f"\r  Progreso: {mb_downloaded:.1f} MB", end="", flush=True)
-    
+
     try:
         urllib.request.urlretrieve(url, output_path, reporthook=_progress)
     except Exception as e:
         print(f"\n  Error de descarga: {e}")
         raise
-    
+
     print()  # Nueva línea
-    
+
     # Verificar tamaño
     actual_size = os.path.getsize(output_path)
     if expected_size > 0 and actual_size != expected_size:
         print(f"  ⚠️  Advertencia: tamaño esperado {expected_size}, obtenido {actual_size}")
-    
+
     # Verificar SHA256
     if expected_sha256:
         sha256 = _compute_sha256(output_path)
@@ -219,7 +221,7 @@ def download_file(url: str, output_path: str, expected_size: int = 0, expected_s
             print(f"    Obtenido: {sha256}")
         else:
             print(f"  ✓ SHA256 verificado: {sha256[:16]}...")
-    
+
     return output_path
 
 
@@ -235,12 +237,12 @@ def _compute_sha256(file_path: str) -> str:
 def _decrypt_xota(xota_path: str, output_path: str) -> str:
     """
     Descifrar firmware .xota (AES-128-CTR).
-    
+
     Estructura del .xota:
     - Bytes 0-3: Magic (0x58544F54 = "XOT")
     - Bytes 4-19: IV (16 bytes)
     - Bytes 20+: Ciphertext
-    
+
     Después de descifrar:
     - Saltar 182 bytes de metadatos
     - El resto es el firmware .bin
@@ -252,34 +254,34 @@ def _decrypt_xota(xota_path: str, output_path: str) -> str:
             "Se requiere el paquete 'cryptography' para descifrar .xota.\n"
             "Instálalo con: pip install cryptography"
         )
-    
+
     print(f"  Descifrando .xota (AES-128-CTR)...")
-    
+
     with open(xota_path, "rb") as f:
         data = f.read()
-    
+
     # Extraer IV
     if len(data) < 20:
         raise RuntimeError("Archivo .xota demasiado pequeño")
-    
+
     iv = data[4:20]  # 16 bytes
     ciphertext = data[20:]
-    
+
     # Descifrar
     cipher = Cipher(algorithms.AES(XOTA_AES_KEY), modes.CTR(iv))
     decryptor = cipher.decryptor()
     plaintext = decryptor.update(ciphertext) + decryptor.finalize()
-    
+
     # Saltar metadatos
     firmware = plaintext[XOTA_METADATA_SKIP:]
-    
+
     # Guardar
     with open(output_path, "wb") as f:
         f.write(firmware)
-    
+
     size = len(firmware)
     print(f"  ✓ Descifrado: {size} bytes ({size/1024/1024:.2f} MB)")
-    
+
     return output_path
 
 
@@ -290,20 +292,20 @@ def _decrypt_xota(xota_path: str, output_path: str) -> str:
 def download_official_firmware(model: str, region: str, output_dir: str = None) -> str:
     """
     Descargar firmware oficial de XTEINK.
-    
+
     Args:
         model: 'x4_pro', 'x4', 'x3'
         region: 'en' o 'ch'
         output_dir: Directorio de salida (default: ~/Descargas)
-    
+
     Returns:
         Ruta del firmware descargado
     """
     if output_dir is None:
         output_dir = str(Path.home() / "Descargas")
-    
+
     os.makedirs(output_dir, exist_ok=True)
-    
+
     # Consultar API
     print(f"\nConsultando API de XTEINK para {model.upper()} ({region})...")
     try:
@@ -311,30 +313,30 @@ def download_official_firmware(model: str, region: str, output_dir: str = None) 
     except Exception as e:
         print(f"  API no disponible, usando fallback...")
         info = FIRMWARE_FALLBACK[model][region]
-    
+
     version = info.get("version", "desconocida")
     download_url = info.get("download_url")
     size = info.get("size", 0)
     sha256 = info.get("sha256")
-    
+
     if not download_url:
         raise RuntimeError(f"No hay URL de descarga para {model} {region}")
-    
+
     print(f"  Versión: {version}")
     print(f"  Tamaño: {size/1024/1024:.2f} MB" if size > 0 else "")
-    
+
     # Descargar
     # Determinar extensión
     if download_url.endswith(".xota"):
         ext = ".xota"
     else:
         ext = ".bin"
-    
+
     filename = f"xteink_{model}_{version}{ext}"
     output_path = os.path.join(output_dir, filename)
-    
+
     download_file(download_url, output_path, size, sha256)
-    
+
     # Descifrar si es .xota
     if download_url.endswith(".xota"):
         firmware_path = os.path.join(output_dir, f"xteink_{model}_{version}.bin")
@@ -349,112 +351,155 @@ def download_official_firmware(model: str, region: str, output_dir: str = None) 
 def download_rescue_os(model: str, output_dir: str = None) -> dict:
     """
     Descargar Rescue OS (rescate/region reset).
-    
+
+    El firmware se distribuye como un único ZIP (adjunto de note.com) que
+    contiene firmware.bin y el bootloader. Se descarga el ZIP y se extraen
+    ambos binarios del mismo paquete.
+
     Args:
         model: 'x4_pro'
         output_dir: Directorio de salida
-    
+
     Returns:
         dict con paths de firmware y bootloader
     """
+    import zipfile
+
     if output_dir is None:
         output_dir = str(Path.home() / "Descargas" / "rescue-os")
-    
+
     os.makedirs(output_dir, exist_ok=True)
-    
+
     if model not in RESCUE_OS_URLS:
         raise RuntimeError(f"Rescue OS no disponible para {model}")
-    
+
     urls = RESCUE_OS_URLS[model]
-    
-    # Descargar firmware
+
+    # Descargar el ZIP
+    zip_path = os.path.join(output_dir, f"rescue-os-{model}-{urls.get('version', 'latest')}.zip")
+    download_file(urls["zip"], zip_path)
+
+    # Validar que es un ZIP
+    if not zipfile.is_zipfile(zip_path):
+        raise RuntimeError(f"El archivo descargado no es un ZIP válido: {zip_path}")
+
+    # Extraer firmware y bootloader del ZIP
     firmware_path = os.path.join(output_dir, "rescue-os-firmware.bin")
-    download_file(urls["zip"], firmware_path)
-    
-    # Descargar bootloader
     bootloader_path = os.path.join(output_dir, "rescue-bootloader.bin")
-    download_file(urls["bootloader"], bootloader_path)
-    
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        names = zf.namelist()
+
+        # Buscar firmware.bin
+        fw_entry = None
+        for name in names:
+            if name == "firmware.bin" or (name.endswith("firmware.bin") and "bootloader" not in name.lower()):
+                fw_entry = name
+                break
+        if not fw_entry:
+            raise RuntimeError(f"No se encontró firmware.bin en el ZIP. Contenido: {names}")
+
+        # Buscar bootloader
+        bl_entry = None
+        for name in names:
+            if "bootloader" in name.lower() and name.endswith(".bin"):
+                bl_entry = name
+                break
+        if not bl_entry:
+            raise RuntimeError(f"No se encontró el bootloader en el ZIP. Contenido: {names}")
+
+        # Extraer
+        print(f"  Extrayendo firmware: {fw_entry}")
+        with zf.open(fw_entry) as src, open(firmware_path, "wb") as dst:
+            dst.write(src.read())
+        print(f"  ✓ Firmware: {os.path.getsize(firmware_path)} bytes")
+
+        print(f"  Extrayendo bootloader: {bl_entry}")
+        with zf.open(bl_entry) as src, open(bootloader_path, "wb") as dst:
+            dst.write(src.read())
+        print(f"  ✓ Bootloader: {os.path.getsize(bootloader_path)} bytes")
+
     return {
         "firmware": firmware_path,
         "bootloader": bootloader_path,
+        "zip": zip_path,
     }
 
 
 def download_crosspoint(model: str, output_dir: str = None) -> str:
     """
     Descargar firmware CrossPoint (custom OS).
-    
+
     Args:
         model: 'x4_pro'
         output_dir: Directorio de salida
-    
+
     Returns:
         Ruta del firmware descargado
     """
     if output_dir is None:
         output_dir = str(Path.home() / "Descargas" / "crosspoint")
-    
+
     os.makedirs(output_dir, exist_ok=True)
-    
+
     if model not in CROSSPOINT_URLS:
         raise RuntimeError(f"CrossPoint no disponible para {model}")
-    
+
     # Obtener release latest de GitHub
     release_url = CROSSPOINT_URLS[model]["release"]
     req = urllib.request.Request(release_url, headers={"User-Agent": "xteink-fw/1.0"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         release_data = json.loads(resp.read().decode("utf-8"))
-    
+
     # Buscar firmware.bin
     firmware_asset = None
     for asset in release_data.get("assets", []):
         if asset["name"].endswith("firmware.bin"):
             firmware_asset = asset
             break
-    
+
     if not firmware_asset:
         raise RuntimeError("No se encontró firmware.bin en la release de CrossPoint")
-    
+
     version = release_data.get("tag_name", "unknown")
     download_url = firmware_asset["browser_download_url"]
     size = firmware_asset.get("size", 0)
-    
+
     print(f"  Versión: {version}")
     print(f"  Tamaño: {size/1024/1024:.2f} MB" if size > 0 else "")
-    
+
     output_path = os.path.join(output_dir, f"crosspoint-{version}.bin")
     download_file(download_url, output_path, size)
-    
+
     return output_path
 
 
 def copy_to_sd(firmware_path: str, sd_mount: str) -> str:
     """
     Copiar firmware a la tarjeta SD montada.
-    
+
     Args:
         firmware_path: Ruta del firmware
         sd_mount: Ruta del montado de la SD
-    
+
     Returns:
         Ruta del firmware en la SD
     """
     import shutil
-    
+
     if not os.path.isdir(sd_mount):
         raise RuntimeError(f"La SD no está montada en {sd_mount}")
-    
+
     filename = os.path.basename(firmware_path)
     dest_path = os.path.join(sd_mount, filename)
-    
+
     print(f"  Copiando a SD: {dest_path}")
     shutil.copy2(firmware_path, dest_path)
-    
+
     # Verificar
     size = os.path.getsize(dest_path)
     print(f"  ✓ Copiado: {size/1024/1024:.2f} MB")
-    
+
     return dest_path
 
 
@@ -465,7 +510,7 @@ def copy_to_sd(firmware_path: str, sd_mount: str) -> str:
 def list_sd_mounts() -> list:
     """Listar posibles montajes de SD."""
     mounts = []
-    
+
     # Buscar en /media y /run/media
     for base in ["/media", "/run/media"]:
         if not os.path.isdir(base):
@@ -478,24 +523,24 @@ def list_sd_mounts() -> list:
                 mount_path = os.path.join(user_path, mount)
                 if os.path.isdir(mount_path):
                     mounts.append(mount_path)
-    
+
     # También buscar en /mnt
     if os.path.isdir("/mnt"):
         for mount in os.listdir("/mnt"):
             mount_path = os.path.join("/mnt", mount)
             if os.path.isdir(mount_path):
                 mounts.append(mount_path)
-    
+
     return mounts
 
 
 def print_sd_flash_instructions(model: str, sd_mount: str = None):
     """Imprimir instrucciones de flasheo por SD."""
-    
+
     print("\n" + "=" * 60)
     print("INSTRUCCIONES DE FLASHEO POR SD CARD")
     print("=" * 60)
-    
+
     if model == "x4_pro":
         print("""
 1. Copia el firmware a la RAÍZ de la tarjeta SD
@@ -531,7 +576,7 @@ def print_sd_flash_instructions(model: str, sd_mount: str = None):
 
 6. Espera a que termine el flasheo
 """)
-    
+
     print("=" * 60)
     print("AVISO: El flasheo borra todos los datos del dispositivo")
     print("       (excepto la tarjeta SD). Haz backup si es necesario.")
