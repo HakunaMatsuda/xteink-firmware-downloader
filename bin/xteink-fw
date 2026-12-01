@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""
+XTEINK Firmware Downloader - CLI Interactivo
+
+Herramienta interactiva para descargar firmware oficial de XTEINK
+y firmware alternativo (Rescue OS, CrossPoint).
+
+Uso:
+    ./bin/xteink-fw
+
+Opciones:
+    --model <x4_pro|x4|x3>     Forzar modelo
+    --region <en|ch>           Forzar región
+    --type <official|rescue|crosspoint>   Forzar tipo de firmware
+    --output <dir>             Directorio de salida
+    --sd <mount>               Montaje de la SD
+    --help                     Ayuda
+"""
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+# Agregar lib/ al path
+sys.path.insert(0, str(Path(__file__).parent.parent / "lib"))
+
+from firmware import (
+    download_official_firmware,
+    download_rescue_os,
+    download_crosspoint,
+    copy_to_sd,
+    list_sd_mounts,
+    print_sd_flash_instructions,
+)
+
+
+def prompt_choice(prompt: str, options: list, default: int = 0) -> int:
+    """
+    Pedir al usuario que elija una opción.
+    
+    Returns:
+        Índice de la opción elegida (0-based)
+    """
+    print(f"\n{prompt}")
+    for i, opt in enumerate(options):
+        marker = "→" if i == default else " "
+        print(f"  {marker} [{i+1}] {opt}")
+    
+    while True:
+        try:
+            raw = input(f"Elegir [1-{len(options)}] (default {default+1}): ").strip()
+            if raw == "":
+                return default
+            choice = int(raw) - 1
+            if 0 <= choice < len(options):
+                return choice
+            print(f"  Elige un número entre 1 y {len(options)}")
+        except ValueError:
+            print(f"  Ingresa un número válido")
+        except (EOFError, KeyboardInterrupt):
+            print("\n  Cancelado por el usuario")
+            sys.exit(0)
+
+
+def prompt_yes_no(prompt: str, default: bool = False) -> bool:
+    """Pedir sí/no."""
+    suffix = " [S/n] " if default else " [n/S] "
+    while True:
+        raw = input(f"{prompt}{suffix}").strip().lower()
+        if raw == "":
+            return default
+        if raw in ("s", "si", "yes", "y"):
+            return True
+        if raw in ("n", "no", "f"):
+            return False
+        print("  Responde S (sí) o N (no)")
+
+
+def main():
+    # Parsear argumentos
+    parser = argparse.ArgumentParser(
+        description="XTEINK Firmware Downloader - CLI Interactivo",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Ejemplos:
+  ./bin/xteink-fw                          # Modo interactivo completo
+  ./bin/xteink-fw --model x4_pro           # Forzar X4 Pro
+  ./bin/xteink-fw --model x4 --region ch   # X4 firmware chino
+  ./bin/xteink-fw --type rescue            # Solo Rescue OS
+  ./bin/xteink-fw --sd /run/media/user/SD  # Copiar a SD
+        """
+    )
+    parser.add_argument("--model", choices=["x4_pro", "x4", "x3"],
+                        help="Forzar modelo (skips menu)")
+    parser.add_argument("--region", choices=["en", "ch"],
+                        help="Forzar región (en=inglés, ch=chino)")
+    parser.add_argument("--type", choices=["official", "rescue", "crosspoint"],
+                        dest="fw_type", help="Forzar tipo de firmware")
+    parser.add_argument("--output", help="Directorio de salida")
+    parser.add_argument("--sd", help="Ruta del montaje de la SD")
+    parser.add_argument("--no-sd", action="store_true",
+                        help="No copiar a la SD")
+    args = parser.parse_args()
+    
+    # Cabecera
+    print("=" * 60)
+    print("  XTEINK FIRMWARE DOWNLOADER v1.0")
+    print("  Descarga firmware oficial y alternativo para e-readers")
+    print("=" * 60)
+    
+    # ============================================================
+    # 1. Seleccionar modelo
+    # ============================================================
+    if args.model:
+        model = args.model
+        print(f"\nModelo: {model.upper()} (forzado)")
+    else:
+        model_options = [
+            "XTEINK X4 Pro (ESP32-S3, 8MB flash) — firmware cifrado .xota",
+            "XTEINK X4 (ESP32-C3, 4MB flash) — firmware .bin",
+            "XTEINK X3 (ESP32-C3, 4MB flash) — firmware .bin",
+        ]
+        model_idx = prompt_choice(
+            "¿Qué modelo de e-reader tienes?",
+            model_options,
+            default=0
+        )
+        model = ["x4_pro", "x4", "x3"][model_idx]
+        print(f"Modelo seleccionado: {model.upper()}")
+    
+    # ============================================================
+    # 2. Seleccionar tipo de firmware
+    # ============================================================
+    if args.fw_type:
+        fw_type = args.fw_type
+        print(f"Tipo de firmware: {fw_type} (forzado)")
+    else:
+        fw_type_options = [
+            "Oficial XTEINK (Licorice/XTOS)",
+            "Rescue OS (rescate/reset de región/flash manual)",
+            "CrossPoint (custom OS, requiere full-flash)",
+        ]
+        fw_idx = prompt_choice(
+            "¿Qué tipo de firmware quieres?",
+            fw_type_options,
+            default=0
+        )
+        fw_type = ["official", "rescue", "crosspoint"][fw_idx]
+    
+    # ============================================================
+    # 3. Seleccionar región (solo para firmware oficial)
+    # ============================================================
+    region = args.region or "en"
+    if fw_type == "official" and not args.region:
+        region_options = [
+            "Inglés (EN) — API global",
+            "Chino (CH) — API china",
+        ]
+        region_idx = prompt_choice(
+            "¿Qué región de firmware?",
+            region_options,
+            default=0
+        )
+        region = ["en", "ch"][region_idx]
+    
+    # ============================================================
+    # 4. Directorio de salida
+    # ============================================================
+    output_dir = args.output or str(Path.home() / "Descargas" / "xteink-firmware")
+    print(f"\nDirectorio de salida: {output_dir}")
+    
+    # ============================================================
+    # 5. Descargar firmware
+    # ============================================================
+    firmware_path = None
+    rescue_paths = None
+    
+    try:
+        if fw_type == "official":
+            print(f"\n{'='*60}")
+            print(f"Descargando firmware OFICIAL de {model.upper()} ({region.upper()})")
+            print(f"{'='*60}")
+            firmware_path = download_official_firmware(model, region, output_dir)
+            
+        elif fw_type == "rescue":
+            print(f"\n{'='*60}")
+            print(f"Descargando RESCUE OS para {model.upper()}")
+            print(f"{'='*60}")
+            rescue_paths = download_rescue_os(model, output_dir)
+            firmware_path = rescue_paths["firmware"]
+            print(f"\n  Firmware: {rescue_paths['firmware']}")
+            print(f"  Bootloader: {rescue_paths['bootloader']}")
+            
+        elif fw_type == "crosspoint":
+            print(f"\n{'='*60}")
+            print(f"Descargando CROSSPOINT para {model.upper()}")
+            print(f"{'='*60}")
+            firmware_path = download_crosspoint(model, output_dir)
+    
+    except RuntimeError as e:
+        print(f"\n  ERROR: {e}")
+        sys.exit(1)
+    except Exception as e:
+        print(f"\n  ERROR inesperado: {e}")
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)
+    
+    if not firmware_path:
+        print("\n  No se descargó ningún firmware")
+        sys.exit(1)
+    
+    # ============================================================
+    # 6. Copiar a SD (opcional)
+    # ============================================================
+    do_sd = not args.no_sd
+    
+    if do_sd and args.sd:
+        sd_mount = args.sd
+        print(f"\nCopiando a SD en {sd_mount}...")
+        try:
+            copy_to_sd(firmware_path, sd_mount)
+        except RuntimeError as e:
+            print(f"  ERROR: {e}")
+            do_sd = False
+    elif do_sd:
+        # Detectar SD montada
+        mounts = list_sd_mounts()
+        if mounts:
+            print(f"\nSD cards detectadas:")
+            for i, m in enumerate(mounts):
+                print(f"  [{i+1}] {m}")
+            sd_idx = prompt_choice(
+                "¿Copiar a la SD?",
+                mounts + ["No copiar a la SD"],
+                default=0
+            )
+            if sd_idx < len(mounts):
+                sd_mount = mounts[sd_idx]
+                try:
+                    copy_to_sd(firmware_path, sd_mount)
+                    do_sd = True
+                except RuntimeError as e:
+                    print(f"  ERROR: {e}")
+                    do_sd = False
+            else:
+                do_sd = False
+        else:
+            print("\n  No se detectó ninguna SD montada")
+            do_sd = False
+    
+    # ============================================================
+    # 7. Imprimir instrucciones
+    # ============================================================
+    print(f"\n{'='*60}")
+    print(f"RESULTADO")
+    print(f"{'='*60}")
+    print(f"  Modelo: {model.upper()}")
+    print(f"  Tipo: {fw_type.upper()}")
+    if region and fw_type == "official":
+        print(f"  Región: {region.upper()}")
+    print(f"  Firmware: {firmware_path}")
+    if rescue_paths and fw_type == "rescue":
+        print(f"  Bootloader: {rescue_paths['bootloader']}")
+    if do_sd:
+        print(f"  Copiado a SD: ✓")
+    
+    # Instrucciones de flasheo
+    if fw_type == "official":
+        print_sd_flash_instructions(model)
+    elif fw_type == "rescue":
+        print("\n  RESCUE OS requiere flashear bootloader primero:")
+        print("  1. Flashear bootloader.bin (por SD o USB)")
+        print("  2. Flashear firmware.bin (por SD o USB)")
+        print("  3. El bootloader nuevo habilita el menú Rescue OS")
+        print("  4. Desde Rescue OS puedes: resetear región, bootear otro slot,")
+        print("     flashear firmware, backup/restore de particiones")
+    elif fw_type == "crosspoint":
+        print("\n  CROSSPOINT es un custom OS completo:")
+        print("  - Reemplaza todo el firmware")
+        print("  - Requiere full-flash (no OTA)")
+        print("  - Para X4 Pro: puede no caber en 8MB flash")
+        print("  - Usa esptool o Rescue OS para flashear")
+    
+    # ============================================================
+    # 8. Mensaje final
+    # ============================================================
+    print(f"\n{'='*60}")
+    print(f"  ¡Listo! Firmware disponible en:")
+    print(f"  {firmware_path}")
+    print(f"{'='*60}")
+    print(f"  Para más información:")
+    print(f"  - docs/sd-flash-guide.md   (guía de flasheo por SD)")
+    print(f"  - docs/nvs-region.md       (guía de región NVS)")
+    print(f"  - README.md                (documentación general)")
+    print()
+
+
+if __name__ == "__main__":
+    main()
