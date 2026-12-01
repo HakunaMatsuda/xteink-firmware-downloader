@@ -28,12 +28,15 @@ def main() -> None:
     for pat in ("*.py", "*.js", "*.ts", "*.json", "*.yaml", "*.yml", "*.sh", "*.env*"):
         archivos.extend(raiz.rglob(pat))
 
-    excluidos = {".venv", "node_modules", "07_HERRAMIENTAS"}
+    excluidos = {".venv", "node_modules"}
+    propio = Path(__file__).resolve()
     encontrados = []
     for archivo in archivos:
         if any(p in archivo.parts for p in excluidos):
             continue
         if not archivo.is_file():
+            continue
+        if archivo.resolve() == propio:
             continue
         try:
             texto = archivo.read_text(errors="ignore")

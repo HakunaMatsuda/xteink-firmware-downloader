@@ -12,7 +12,7 @@ def main() -> None:
     raiz = Path(".")
     errores = []
     for archivo in sorted(raiz.rglob("*.py")):
-        if ".venv" in archivo.parts or "07_HERRAMIENTAS" in archivo.parts:
+        if ".venv" in archivo.parts:
             continue
         try:
             py_compile.compile(str(archivo), doraise=True)

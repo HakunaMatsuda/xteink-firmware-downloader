@@ -48,12 +48,17 @@ La herramienta te pedirá:
 ```
 xteink-firmware-downloader/
 ├── bin/
-│   └── xteink-fw          # Script principal interactivo
+│   └── xteink-fw              # Script principal interactivo
 ├── lib/
-│   └── firmware.py        # Lógica de descarga y descifrado
+│   └── firmware.py            # Lógica de descarga y descifrado
 ├── docs/
-│   ├── sd-flash-guide.md  # Guía de flasheo por SD
-│   └── nvs-region.md      # Guía de región NVS
+│   ├── sd-flash-guide.md      # Guía de flasheo por SD
+│   └── nvs-region.md          # Guía de región NVS
+├── tests/
+│   ├── correr.py              # Suite de verificación (imports de lib/)
+│   ├── comprobar-lint.py      # Lint ratchet (ruff)
+│   ├── comprobar-tipos.py     # Compilación de módulos Python
+│   └── comprobar-secretos.py  # Búsqueda de secretos offline
 ├── README.md
 └── LICENSE
 ```
