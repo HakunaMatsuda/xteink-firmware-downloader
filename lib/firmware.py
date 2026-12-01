@@ -12,9 +12,8 @@ Soporta:
 import hashlib
 import json
 import os
-import sys
-import urllib.request
 import urllib.error
+import urllib.request
 from pathlib import Path
 
 # ============================================================
@@ -162,8 +161,10 @@ def query_firmware_api(model: str, region: str = "en") -> dict:
         req = urllib.request.Request(full_url, headers={"User-Agent": "xteink-fw/1.0"})
         with urllib.request.urlopen(req, timeout=30) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-    except Exception as e:
-        raise RuntimeError(f"Error consultando API: {e}")
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Error consultando API: {e}") from e
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f"Error consultando API: JSON inválido: {e}") from e
 
     if "data" not in data or data["data"] is None:
         raise RuntimeError("API no devolvió datos de firmware")
@@ -171,7 +172,7 @@ def query_firmware_api(model: str, region: str = "en") -> dict:
     return data["data"]
 
 
-def download_file(url: str, output_path: str, expected_size: int = 0, expected_sha256: str = None) -> str:
+def download_file(url: str, output_path: str, expected_size: int = 0, expected_sha256: str | None = None) -> str:
     """
     Descargar un archivo desde URL.
 
@@ -216,7 +217,7 @@ def download_file(url: str, output_path: str, expected_size: int = 0, expected_s
     if expected_sha256:
         sha256 = _compute_sha256(output_path)
         if sha256.lower() != expected_sha256.lower():
-            print(f"  ⚠️  Advertencia: SHA256 no coincide")
+            print("  ⚠️  Advertencia: SHA256 no coincide")
             print(f"    Esperado: {expected_sha256}")
             print(f"    Obtenido: {sha256}")
         else:
@@ -255,7 +256,7 @@ def _decrypt_xota(xota_path: str, output_path: str) -> str:
             "Instálalo con: pip install cryptography"
         )
 
-    print(f"  Descifrando .xota (AES-128-CTR)...")
+    print("  Descifrando .xota (AES-128-CTR)...")
 
     with open(xota_path, "rb") as f:
         data = f.read()
@@ -289,7 +290,7 @@ def _decrypt_xota(xota_path: str, output_path: str) -> str:
 # Funciones principales
 # ============================================================
 
-def download_official_firmware(model: str, region: str, output_dir: str = None) -> str:
+def download_official_firmware(model: str, region: str, output_dir: str | None = None) -> str:
     """
     Descargar firmware oficial de XTEINK.
 
@@ -310,8 +311,8 @@ def download_official_firmware(model: str, region: str, output_dir: str = None) 
     print(f"\nConsultando API de XTEINK para {model.upper()} ({region})...")
     try:
         info = query_firmware_api(model, region)
-    except Exception as e:
-        print(f"  API no disponible, usando fallback...")
+    except (RuntimeError, urllib.error.URLError, json.JSONDecodeError, KeyError):
+        print("  API no disponible, usando fallback...")
         info = FIRMWARE_FALLBACK[model][region]
 
     version = info.get("version", "desconocida")
@@ -348,7 +349,7 @@ def download_official_firmware(model: str, region: str, output_dir: str = None) 
         return output_path
 
 
-def download_rescue_os(model: str, output_dir: str = None) -> dict:
+def download_rescue_os(model: str, output_dir: str | None = None) -> dict:
     """
     Descargar Rescue OS (rescate/region reset).
 
@@ -426,7 +427,7 @@ def download_rescue_os(model: str, output_dir: str = None) -> dict:
     }
 
 
-def download_crosspoint(model: str, output_dir: str = None) -> str:
+def download_crosspoint(model: str, output_dir: str | None = None) -> str:
     """
     Descargar firmware CrossPoint (custom OS).
 
@@ -534,7 +535,7 @@ def list_sd_mounts() -> list:
     return mounts
 
 
-def print_sd_flash_instructions(model: str, sd_mount: str = None):
+def print_sd_flash_instructions(model: str, sd_mount: str | None = None):
     """Imprimir instrucciones de flasheo por SD."""
 
     print("\n" + "=" * 60)

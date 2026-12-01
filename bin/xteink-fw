@@ -18,18 +18,19 @@ Opciones:
 """
 
 import argparse
-import os
+import json
 import sys
+import urllib.error
 from pathlib import Path
 
 # Agregar lib/ al path
 sys.path.insert(0, str(Path(__file__).parent.parent / "lib"))
 
 from firmware import (
+    copy_to_sd,
+    download_crosspoint,
     download_official_firmware,
     download_rescue_os,
-    download_crosspoint,
-    copy_to_sd,
     list_sd_mounts,
     print_sd_flash_instructions,
 )
@@ -57,7 +58,7 @@ def prompt_choice(prompt: str, options: list, default: int = 0) -> int:
                 return choice
             print(f"  Elige un número entre 1 y {len(options)}")
         except ValueError:
-            print(f"  Ingresa un número válido")
+            print("  Ingresa un número válido")
         except (EOFError, KeyboardInterrupt):
             print("\n  Cancelado por el usuario")
             sys.exit(0)
@@ -201,7 +202,10 @@ Ejemplos:
     except RuntimeError as e:
         print(f"\n  ERROR: {e}")
         sys.exit(1)
-    except Exception as e:
+    except KeyboardInterrupt:
+        print("\n  Cancelado por el usuario")
+        sys.exit(1)
+    except (RuntimeError, OSError, urllib.error.URLError, json.JSONDecodeError) as e:
         print(f"\n  ERROR inesperado: {e}")
         import traceback
         traceback.print_exc()
@@ -228,7 +232,7 @@ Ejemplos:
         # Detectar SD montada
         mounts = list_sd_mounts()
         if mounts:
-            print(f"\nSD cards detectadas:")
+            print("\nSD cards detectadas:")
             for i, m in enumerate(mounts):
                 print(f"  [{i+1}] {m}")
             sd_idx = prompt_choice(
@@ -254,7 +258,7 @@ Ejemplos:
     # 7. Imprimir instrucciones
     # ============================================================
     print(f"\n{'='*60}")
-    print(f"RESULTADO")
+    print("RESULTADO")
     print(f"{'='*60}")
     print(f"  Modelo: {model.upper()}")
     print(f"  Tipo: {fw_type.upper()}")
@@ -264,7 +268,7 @@ Ejemplos:
     if rescue_paths and fw_type == "rescue":
         print(f"  Bootloader: {rescue_paths['bootloader']}")
     if do_sd:
-        print(f"  Copiado a SD: ✓")
+        print("  Copiado a SD: ✓")
     
     # Instrucciones de flasheo
     if fw_type == "official":
@@ -287,13 +291,13 @@ Ejemplos:
     # 8. Mensaje final
     # ============================================================
     print(f"\n{'='*60}")
-    print(f"  ¡Listo! Firmware disponible en:")
+    print("  ¡Listo! Firmware disponible en:")
     print(f"  {firmware_path}")
     print(f"{'='*60}")
-    print(f"  Para más información:")
-    print(f"  - docs/sd-flash-guide.md   (guía de flasheo por SD)")
-    print(f"  - docs/nvs-region.md       (guía de región NVS)")
-    print(f"  - README.md                (documentación general)")
+    print("  Para más información:")
+    print("  - docs/sd-flash-guide.md   (guía de flasheo por SD)")
+    print("  - docs/nvs-region.md       (guía de región NVS)")
+    print("  - README.md                (documentación general)")
     print()
 
 
