@@ -57,7 +57,7 @@ API_PRODUCTION = {
     },
 }
 
-# URLs directas de firmware (fallback).
+# Historial local de versiones de firmware oficial (fallback).
 #
 # INSTANTÁNEA CON FECHA (snapshot): estas URLs, `size` y `sha256` son una copia
 # puntual de los CDN oficiales tomada en el momento de la captura (las rutas del
@@ -66,52 +66,134 @@ API_PRODUCTION = {
 # dejar de responder y el `sha256`/`size` fijados pueden quedar desfasados.
 # `download_file` solo AVISA de una discrepancia de tamaño/hash; no la rechaza.
 # Por eso este fallback es un último recurso y la fuente primaria sigue siendo
-# `query_firmware_api` (API de actualización en vivo). Actualiza este bloque
-# cuando se capture una versión nueva.
-FIRMWARE_FALLBACK = {
+# `query_firmware_api` (API de actualización en vivo).
+#
+# LISTA APPEND-ONLY (más nueva primero): nunca borrar ni modificar entradas
+# viejas; una versión nueva se inserta al principio de la lista. La API oficial
+# SOLO expone la última versión (no hay endpoint público de historial), así que
+# las versiones antiguas solo existen aquí. Añade una entrada nueva cuando se
+# capture una versión nueva (misma captura que el fallback anterior: versión,
+# URL, size y sha256 reales; no inventar URLs).
+FIRMWARE_VERSIONS = {
     "x4_pro": {
-        "en": {
-            "version": "V7.6.8",
-            "download_url": "https://overseas-cdn-file.xteink.com/firmware/encrypted/ESP32S3_X4_TL_SSD1677/457f03d2-0171-45fc-a18b-0792042bc40e/ota_type_1/xteink_app_update_x4pro_7.6.8_20260922_191833_227B_E7F6.xota",
-            "size": 6250842,
-            "sha256": "f68533a8c55c55144303605e6497a0178215d477ec2642375814e00612afe087",
-        },
-        "ch": {
-            "version": "V7.6.8",
-            "download_url": None,  # No hay URL CH para X4 Pro
-            "size": 0,
-            "sha256": None,
-        },
+        "en": [
+            {
+                "version": "V7.6.8",
+                "download_url": "https://overseas-cdn-file.xteink.com/firmware/encrypted/ESP32S3_X4_TL_SSD1677/457f03d2-0171-45fc-a18b-0792042bc40e/ota_type_1/xteink_app_update_x4pro_7.6.8_20260922_191833_227B_E7F6.xota",
+                "size": 6250842,
+                "sha256": "f68533a8c55c55144303605e6497a0178215d477ec2642375814e00612afe087",
+            },
+        ],
+        "ch": [
+            # Nunca se ha capturado una URL CH para X4 Pro; la entrada existe
+            # para que `--list-versions` la muestre y el error sea explícito.
+            {
+                "version": "V7.6.8",
+                "download_url": None,
+                "size": 0,
+                "sha256": None,
+            },
+        ],
     },
     "x4": {
-        "en": {
-            "version": "V6.5.5",
-            "download_url": "https://overseas-cdn-file.xteink.com/admin_uploads/firmware/202610/23/b9dced8c-45d7-4a2b-a13a-aed22e9e0bc0/V6.5.5-X4-EN-PROD-1023_101750.bin",
-            "size": 0,
-            "sha256": None,
-        },
-        "ch": {
-            "version": "V6.5.5",
-            "download_url": "https://domestic-cdn-file.xteink.cn/admin_uploads/firmware/202610/23/751e134f-22b1-4a00-bbfa-0942593ef867/V6.5.5-X4-CH-PROD-1023_101750.bin",
-            "size": 0,
-            "sha256": None,
-        },
+        "en": [
+            {
+                "version": "V6.5.5",
+                "download_url": "https://overseas-cdn-file.xteink.com/admin_uploads/firmware/202610/23/b9dced8c-45d7-4a2b-a13a-aed22e9e0bc0/V6.5.5-X4-EN-PROD-1023_101750.bin",
+                "size": 0,
+                "sha256": None,
+            },
+        ],
+        "ch": [
+            {
+                "version": "V6.5.5",
+                "download_url": "https://domestic-cdn-file.xteink.cn/admin_uploads/firmware/202610/23/751e134f-22b1-4a00-bbfa-0942593ef867/V6.5.5-X4-CH-PROD-1023_101750.bin",
+                "size": 0,
+                "sha256": None,
+            },
+        ],
     },
     "x3": {
-        "en": {
-            "version": "V6.5.5",
-            "download_url": "https://overseas-cdn-file.xteink.com/admin_uploads/firmware/202610/23/b9dced8c-45d7-4a2b-a13a-aed22e9e0bc0/V6.5.5-X3-EN-PROD-1023_101750.bin",
-            "size": 0,
-            "sha256": None,
-        },
-        "ch": {
-            "version": "V6.5.5",
-            "download_url": "https://domestic-cdn-file.xteink.cn/admin_uploads/firmware/202610/23/751e134f-22b1-4a00-bbfa-0942593ef867/V6.5.5-X3-CH-PROD-1023_101750.bin",
-            "size": 0,
-            "sha256": None,
-        },
+        "en": [
+            {
+                "version": "V6.5.5",
+                "download_url": "https://overseas-cdn-file.xteink.com/admin_uploads/firmware/202610/23/b9dced8c-45d7-4a2b-a13a-aed22e9e0bc0/V6.5.5-X3-EN-PROD-1023_101750.bin",
+                "size": 0,
+                "sha256": None,
+            },
+        ],
+        "ch": [
+            {
+                "version": "V6.5.5",
+                "download_url": "https://domestic-cdn-file.xteink.cn/admin_uploads/firmware/202610/23/751e134f-22b1-4a00-bbfa-0942593ef867/V6.5.5-X3-CH-PROD-1023_101750.bin",
+                "size": 0,
+                "sha256": None,
+            },
+        ],
     },
 }
+
+
+def _normalize_version_token(version: str) -> str:
+    """Normalizar un token de versión: sin prefijo v/V, sin espacios, casefold."""
+    token = version.strip()
+    if token[:1] in ("v", "V"):
+        token = token[1:]
+    return token.casefold()
+
+
+def _version_tokens(value: str) -> set:
+    """
+    Tokens comparables de una cadena de versión.
+
+    Devuelve el token normalizado (sin prefijo v/V, casefold) y, si lleva el
+    prefijo `xteink-`, también la variante sin ese prefijo. Sirve para emparejar
+    el token que pide el usuario contra `tag_name`/`name` de una release de
+    CrossPoint, que a veces viene como `xteink-2.1.0` y a veces como `2.1.0`.
+    """
+    token = _normalize_version_token(value)
+    tokens = {token}
+    if token.startswith("xteink-"):
+        tokens.add(token[len("xteink-"):])
+    return tokens
+
+
+def get_fallback_info(model: str, region: str, version: str | None = None) -> dict:
+    """
+    Obtener una entrada del historial local (FIRMWARE_VERSIONS).
+
+    Por defecto (version=None) devuelve la entrada MÁS NUEVA (primera de la
+    lista). Con `version` busca en el historial local; si no existe, lanza un
+    error listando las versiones disponibles.
+
+    Args:
+        model: 'x4_pro', 'x4', 'x3'
+        region: 'en' o 'ch'
+        version: Versión solicitada (None = la más nueva)
+
+    Returns:
+        Entrada de versión (dict con version, download_url, size, sha256)
+    """
+    if model not in FIRMWARE_VERSIONS or region not in FIRMWARE_VERSIONS[model]:
+        raise RuntimeError(f"No hay historial local para {model} {region}")
+
+    entries = FIRMWARE_VERSIONS[model][region]
+    if not entries:
+        raise RuntimeError(f"No hay versiones registradas para {model} {region}")
+
+    if version is None:
+        return entries[0]
+
+    wanted = _normalize_version_token(version)
+    for entry in entries:
+        if _normalize_version_token(entry["version"]) == wanted:
+            return entry
+
+    disponibles = ", ".join(entry["version"] for entry in entries)
+    raise RuntimeError(
+        f"Versión {version} no registrada para {model} {region}. "
+        f"Disponibles: {disponibles}"
+    )
 
 # URLs de firmware alternativo
 # Rescue OS v1.1 se distribuye como adjunto de note.com (no hay release en GitHub).
@@ -126,6 +208,7 @@ RESCUE_OS_URLS = {
 CROSSPOINT_URLS = {
     "x4_pro": {
         "release": "https://api.github.com/repos/crosspoint-reader/crosspoint-reader/releases/latest",
+        "releases": "https://api.github.com/repos/crosspoint-reader/crosspoint-reader/releases",
     },
 }
 
@@ -300,14 +383,26 @@ def _decrypt_xota(xota_path: str, output_path: str) -> str:
 # Funciones principales
 # ============================================================
 
-def download_official_firmware(model: str, region: str, output_dir: str | None = None) -> str:
+def download_official_firmware(
+    model: str,
+    region: str,
+    output_dir: str | None = None,
+    version: str | None = None,
+) -> str:
     """
     Descargar firmware oficial de XTEINK.
+
+    Por defecto (`version=None`) descarga LA ÚLTIMA versión disponible: consulta
+    la API en vivo (fuente primaria) y, si falla, usa la entrada más nueva del
+    historial local (FIRMWARE_VERSIONS). Con `version` explícita usa directamente
+    la entrada de ese historial (la API solo expone la última versión, así que
+    para versiones antiguas el historial local es la única fuente).
 
     Args:
         model: 'x4_pro', 'x4', 'x3'
         region: 'en' o 'ch'
         output_dir: Directorio de salida (default: ~/Descargas)
+        version: Versión solicitada; None/'latest'/'última' = la más nueva
 
     Returns:
         Ruta del firmware descargado
@@ -317,23 +412,33 @@ def download_official_firmware(model: str, region: str, output_dir: str | None =
 
     os.makedirs(output_dir, exist_ok=True)
 
-    # Consultar API
-    print(f"\nConsultando API de XTEINK para {model.upper()} ({region})...")
-    try:
-        info = query_firmware_api(model, region)
-    except (RuntimeError, urllib.error.URLError, json.JSONDecodeError, KeyError):
-        print("  API no disponible, usando fallback...")
-        info = FIRMWARE_FALLBACK[model][region]
+    # "latest"/"última"/vacío equivalen a None (la más nueva)
+    if version is not None and version.strip().casefold() in ("latest", "ultima", "última", ""):
+        version = None
 
-    version = info.get("version", "desconocida")
+    if version is not None:
+        # Versión concreta: el historial local es la única fuente fiable
+        # (la API oficial solo expone la última versión).
+        print(f"\nBuscando {version} en el historial local para {model.upper()} ({region})...")
+        info = get_fallback_info(model, region, version)
+    else:
+        # Última versión: API en vivo primero, historial local como fallback
+        print(f"\nConsultando API de XTEINK para {model.upper()} ({region})...")
+        try:
+            info = query_firmware_api(model, region)
+        except (RuntimeError, urllib.error.URLError, json.JSONDecodeError, KeyError):
+            print("  API no disponible, usando fallback...")
+            info = get_fallback_info(model, region)
+
+    firmware_version = info.get("version", "desconocida")
     download_url = info.get("download_url")
     size = info.get("size", 0)
     sha256 = info.get("sha256")
 
     if not download_url:
-        raise RuntimeError(f"No hay URL de descarga para {model} {region}")
+        raise RuntimeError(f"No hay URL de descarga para {model} {region} {firmware_version}")
 
-    print(f"  Versión: {version}")
+    print(f"  Versión: {firmware_version}")
     print(f"  Tamaño: {size/1024/1024:.2f} MB" if size > 0 else "")
 
     # Descargar
@@ -343,14 +448,14 @@ def download_official_firmware(model: str, region: str, output_dir: str | None =
     else:
         ext = ".bin"
 
-    filename = f"xteink_{model}_{version}{ext}"
+    filename = f"xteink_{model}_{firmware_version}{ext}"
     output_path = os.path.join(output_dir, filename)
 
     download_file(download_url, output_path, size, sha256)
 
     # Descifrar si es .xota
     if download_url.endswith(".xota"):
-        firmware_path = os.path.join(output_dir, f"xteink_{model}_{version}.bin")
+        firmware_path = os.path.join(output_dir, f"xteink_{model}_{firmware_version}.bin")
         _decrypt_xota(output_path, firmware_path)
         # Limpiar .xota
         os.remove(output_path)
@@ -437,13 +542,55 @@ def download_rescue_os(model: str, output_dir: str | None = None) -> dict:
     }
 
 
-def download_crosspoint(model: str, output_dir: str | None = None) -> str:
+def list_crosspoint_releases(per_page: int = 30) -> list:
+    """
+    Listar releases de CrossPoint desde GitHub (más recientes primero).
+
+    GitHub permite consultas sin autenticación (rate limit 60 req/h por IP).
+    Devuelve la lista cruda de la API: cada elemento trae `tag_name`, `name`,
+    `assets`, etc.
+
+    Args:
+        per_page: número máximo de releases a pedir (máximo 100 en GitHub)
+
+    Returns:
+        Lista de dicts (releases)
+    """
+    url = f"{CROSSPOINT_URLS['x4_pro']['releases']}?per_page={per_page}"
+    req = urllib.request.Request(url, headers={"User-Agent": "xteink-fw/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.URLError as e:
+        if getattr(e, "code", None) == 403:
+            raise RuntimeError(
+                "GitHub API devolvió 403 (límite de peticiones sin autenticación). "
+                "Prueba de nuevo en unos minutos."
+            ) from e
+        raise RuntimeError(f"Error consultando API de GitHub: {e}") from e
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f"Error consultando API de GitHub: JSON inválido: {e}") from e
+
+    if isinstance(data, list):
+        return data
+
+    raise RuntimeError("Respuesta inesperada de la API de GitHub")
+
+
+def download_crosspoint(model: str, output_dir: str | None = None, version: str | None = None) -> str:
     """
     Descargar firmware CrossPoint (custom OS).
+
+    Por defecto (`version=None`) descarga LA ÚLTIMA release publicada en
+    GitHub. Con `version` explícita busca esa versión entre las releases más
+    recientes (la API de GitHub sí expone historial completo); el token se
+    compara contra `tag_name`/`name` de cada release ignorando prefijos
+    `v`/`V`/`xteink-` y mayúsculas.
 
     Args:
         model: 'x4_pro'
         output_dir: Directorio de salida
+        version: Versión/release solicitada; None = la más reciente
 
     Returns:
         Ruta del firmware descargado
@@ -456,11 +603,39 @@ def download_crosspoint(model: str, output_dir: str | None = None) -> str:
     if model not in CROSSPOINT_URLS:
         raise RuntimeError(f"CrossPoint no disponible para {model}")
 
-    # Obtener release latest de GitHub
-    release_url = CROSSPOINT_URLS[model]["release"]
-    req = urllib.request.Request(release_url, headers={"User-Agent": "xteink-fw/1.0"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        release_data = json.loads(resp.read().decode("utf-8"))
+    # Seleccionar la release
+    if version is None:
+        # Última release: endpoint /releases/latest
+        print("\nObteniendo la última release de CrossPoint...")
+        release_url = CROSSPOINT_URLS[model]["release"]
+        req = urllib.request.Request(release_url, headers={"User-Agent": "xteink-fw/1.0"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            release_data = json.loads(resp.read().decode("utf-8"))
+    else:
+        # Versión concreta: listar releases y emparejar tag/name localmente
+        print(f"\nBuscando {version} en las releases de CrossPoint...")
+        wanted = _version_tokens(version)
+        release_data = None
+        disponibles = []
+        for release in list_crosspoint_releases():
+            tag = release.get("tag_name") or ""
+            name = release.get("name") or ""
+            disponibles.append(tag or name or "(sin nombre)")
+            candidates = set()
+            if tag:
+                candidates |= _version_tokens(tag)
+            if name:
+                candidates |= _version_tokens(name)
+            if candidates & wanted:
+                release_data = release
+                break
+
+        if release_data is None:
+            listado = ", ".join(disponibles) if disponibles else "(ninguna release publicada)"
+            raise RuntimeError(
+                f"Versión {version} no encontrada en las releases de CrossPoint. "
+                f"Disponibles: {listado}"
+            )
 
     # Buscar firmware.bin
     firmware_asset = None
@@ -472,14 +647,14 @@ def download_crosspoint(model: str, output_dir: str | None = None) -> str:
     if not firmware_asset:
         raise RuntimeError("No se encontró firmware.bin en la release de CrossPoint")
 
-    version = release_data.get("tag_name", "unknown")
+    version_label = release_data.get("tag_name") or "unknown"
     download_url = firmware_asset["browser_download_url"]
     size = firmware_asset.get("size", 0)
 
-    print(f"  Versión: {version}")
+    print(f"  Versión: {version_label}")
     print(f"  Tamaño: {size/1024/1024:.2f} MB" if size > 0 else "")
 
-    output_path = os.path.join(output_dir, f"crosspoint-{version}.bin")
+    output_path = os.path.join(output_dir, f"crosspoint-{version_label}.bin")
     download_file(download_url, output_path, size)
 
     return output_path
@@ -598,4 +773,4 @@ if __name__ == "__main__":
     # Test rápido
     print("Módulo firmware.py cargado correctamente")
     print(f"API endpoints disponibles: {list(API_PRODUCTION.keys())}")
-    print(f"Firmware fallback: {list(FIRMWARE_FALLBACK.keys())}")
+    print(f"Versiones disponibles (historial local): {list(FIRMWARE_VERSIONS.keys())}")

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Suite de pruebas offline de xteink-firmware-downloader.
 
-No toca la red: la API se simula con `unittest.mock` y el fallback se
-fuerza con un monkeypatch. Cifrado AES real contra `cryptography`
-(round-trip de un .xota sintético).
+No toca la red: la API se simula con `unittest.mock`, el historial local
+de versiones (FIRMWARE_VERSIONS) y las releases de CrossPoint se fuerzan
+con monkeypatch. Cifrado AES real contra `cryptography` (round-trip de un
+.xota sintético).
 
 Formato de salida (obligado para el gate `suite`):
     <n> pruebas | <n> comprobaciones ok | <n> fallos
@@ -23,6 +24,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 REPO = Path(os.environ.get("XTEINK_REPO") or Path(__file__).resolve().parents[1])
@@ -88,12 +90,12 @@ class QueryApiTests(unittest.TestCase):
         fw = _firmware()
         cfg = fw.API_PRODUCTION["x4_pro"]
         base = cfg["url"].split("?")[0]
-        payload = (b'{"code":0,"data":{"software_version":"V9.9.9",'
+        payload = (b'{"code":0,"data":{"version":"V9.9.9",'
                    b'"download_url":"https://example.test/fw.xota"}}')
         fake, captured = _fake_urlopen(payload)
         with patch.object(urllib.request, "urlopen", fake):
             info = fw.query_firmware_api("x4_pro", region="ch")
-        self.assertEqual(info["software_version"], "V9.9.9")
+        self.assertEqual(info["version"], "V9.9.9")
         req = captured[0]
         self.assertIsInstance(req, urllib.request.Request)
         self.assertTrue(req.full_url.startswith(base), req.full_url)
@@ -103,7 +105,7 @@ class QueryApiTests(unittest.TestCase):
 
     def test_x4_region_urls_differ_and_carry_lng(self):
         fw = _firmware()
-        payload = (b'{"code":0,"data":{"software_version":"V1.0.0",'
+        payload = (b'{"code":0,"data":{"version":"V1.0.0",'
                    b'"download_url":"https://example.test/fw.bin"}}')
         fake, captured = _fake_urlopen(payload)
         with patch.object(urllib.request, "urlopen", fake):
@@ -168,25 +170,296 @@ class DecryptXotaRoundTripTests(unittest.TestCase):
 
 
 class FallbackInvariantsTests(unittest.TestCase):
-    def test_fallback_entries_have_exact_keys(self):
+    """Invariants de `FIRMWARE_VERSIONS` (historial local, append-only)."""
+
+    MODELS = ("x4_pro", "x4", "x3")
+    REGIONS = ("en", "ch")
+
+    def test_every_model_region_has_a_nonempty_history(self):
+        fw = _firmware()
+        for model in self.MODELS:
+            self.assertIn(model, fw.FIRMWARE_VERSIONS)
+            for region in self.REGIONS:
+                entries = fw.FIRMWARE_VERSIONS[model][region]
+                self.assertIsInstance(entries, list, f"{model}/{region}")
+                self.assertGreater(len(entries), 0, f"{model}/{region} vacía")
+
+    def test_entries_have_exact_keys(self):
         fw = _firmware()
         expected = {"version", "download_url", "size", "sha256"}
-        for model, regions in fw.FIRMWARE_FALLBACK.items():
-            for region, entry in regions.items():
-                self.assertEqual(set(entry.keys()), expected,
-                                 f"{model}/{region} claves {set(entry.keys())}")
+        for model, regions in fw.FIRMWARE_VERSIONS.items():
+            for region, entries in regions.items():
+                for entry in entries:
+                    self.assertEqual(set(entry.keys()), expected,
+                                     f"{model}/{region} claves {set(entry.keys())}")
 
     def test_x4_pro_ch_url_is_none(self):
         fw = _firmware()
-        self.assertIsNone(fw.FIRMWARE_FALLBACK["x4_pro"]["ch"]["download_url"])
+        entries = fw.FIRMWARE_VERSIONS["x4_pro"]["ch"]
+        for entry in entries:
+            self.assertIsNone(entry["download_url"])
+            self.assertIsNone(entry["sha256"])
+            self.assertEqual(entry["size"], 0)
 
     def test_x4_pro_en_xota_metadata(self):
         fw = _firmware()
-        entry = fw.FIRMWARE_FALLBACK["x4_pro"]["en"]
+        entry = fw.get_fallback_info("x4_pro", "en")
         self.assertEqual(entry["version"], "V7.6.8")
         self.assertEqual(entry["size"], 6250842)
         self.assertEqual(len(entry["sha256"]), 64)
         self.assertTrue(entry["download_url"].endswith(".xota"))
+
+    def test_get_fallback_info_defaults_to_newest_entry(self):
+        fw = _firmware()
+        for model in self.MODELS:
+            for region in self.REGIONS:
+                entries = fw.FIRMWARE_VERSIONS[model][region]
+                newest = fw.get_fallback_info(model, region)
+                self.assertIs(newest, entries[0], f"{model}/{region}")
+
+    def test_get_fallback_info_matches_version_case_insensitively(self):
+        fw = _firmware()
+        entries = fw.FIRMWARE_VERSIONS["x4_pro"]["en"]
+        version = entries[0]["version"]  # "V7.6.8"
+        for variant in (version, version.lower(), version[1:], f"v{version.lower()[1:]}"):
+            found = fw.get_fallback_info("x4_pro", "en", variant)
+            self.assertEqual(found, entries[0], f"variante {variant!r}")
+
+    def test_unknown_model_or_region_raises(self):
+        fw = _firmware()
+        with self.assertRaises(RuntimeError):
+            fw.get_fallback_info("x99", "en")
+        with self.assertRaises(RuntimeError):
+            fw.get_fallback_info("x4", "jp")
+
+    def test_unknown_version_raises_listing_available(self):
+        fw = _firmware()
+        version = fw.FIRMWARE_VERSIONS["x4_pro"]["en"][0]["version"]
+        with self.assertRaises(RuntimeError) as ctx:
+            fw.get_fallback_info("x4_pro", "en", "99.99.99")
+        self.assertIn("no registrada", str(ctx.exception))
+        self.assertIn(version, str(ctx.exception))  # lista las disponibles
+
+
+class VersionSelectionTests(unittest.TestCase):
+    """Selección de versión en `download_official_firmware` (sin red)."""
+
+    SYNTHETIC: ClassVar[dict] = {
+        "x4_pro": {
+            "en": [
+                {"version": "V9.9.9", "download_url": "https://example.test/new.xota",
+                 "size": 10, "sha256": None},
+                {"version": "V7.6.8", "download_url": "https://example.test/old.xota",
+                 "size": 20, "sha256": None},
+                {"version": "V6.5.5", "download_url": "https://example.test/oldest.bin",
+                 "size": 30, "sha256": None},
+            ],
+            "ch": [
+                {"version": "V7.6.8", "download_url": None, "size": 0, "sha256": None},
+            ],
+        },
+    }
+
+    def _run(self, model, region, version, *, api_down=False):
+        """Ejecuta download_official_firmware con FIRMWARE_VERSIONS sintético,
+        download_file y _decrypt_xota simulados."""
+        fw = _firmware()
+        with tempfile.TemporaryDirectory() as td:
+            downloaded = []
+
+            def fake_download(url, output_path, expected_size=0, expected_sha256=None):
+                downloaded.append(url)
+                Path(output_path).write_bytes(b"FAKE")
+                return str(output_path)
+
+            def fake_decrypt(src, dst):
+                Path(dst).write_bytes(b"DECR")
+                return dst
+
+            api = (patch.object(fw, "query_firmware_api",
+                                side_effect=urllib.error.URLError("offline"))
+                   if api_down else
+                   patch.object(fw, "query_firmware_api",
+                                return_value={"version": "V9.9.9",
+                                              "download_url": "https://example.test/api.xota",
+                                              "size": 1, "sha256": None}))
+            with (
+                patch.dict(fw.FIRMWARE_VERSIONS, self.SYNTHETIC, clear=True),
+                patch.object(fw, "download_file", side_effect=fake_download),
+                api,
+            ):
+                if any(e["download_url"] and e["download_url"].endswith(".xota")
+                       for e in fw.FIRMWARE_VERSIONS[model][region]):
+                    with patch.object(fw, "_decrypt_xota", fake_decrypt):
+                        result = fw.download_official_firmware(
+                            model, region, td, version=version)
+                else:
+                    result = fw.download_official_firmware(
+                        model, region, td, version=version)
+            return result, downloaded
+
+    def test_default_version_uses_api_latest(self):
+        result, downloaded = self._run("x4_pro", "en", None)
+        self.assertTrue(result.endswith("xteink_x4_pro_V9.9.9.bin"), result)
+        self.assertEqual(downloaded, ["https://example.test/api.xota"])
+
+    def test_latest_alias_is_treated_as_default(self):
+        for alias in ("latest", "ultima", "última", ""):
+            with self.subTest(alias=alias):
+                _result, downloaded = self._run("x4_pro", "en", alias)
+                self.assertEqual(downloaded, ["https://example.test/api.xota"])
+
+    def test_explicit_older_version_uses_history_skipping_api(self):
+        # la API está simulada pero NUNCA debe consultarse con versión explícita
+        fw = _firmware()
+
+        def forbidden(*_args, **_kwargs):
+            raise AssertionError("la API no debe consultarse con versión explícita")
+
+        with tempfile.TemporaryDirectory() as td:
+            downloaded = []
+
+            def fake_download(url, output_path, expected_size=0, expected_sha256=None):
+                downloaded.append(url)
+                Path(output_path).write_bytes(b"FAKE")
+                return str(output_path)
+
+            def fake_decrypt(src, dst):
+                Path(dst).write_bytes(b"DECR")
+                return dst
+
+            with (
+                patch.dict(fw.FIRMWARE_VERSIONS, self.SYNTHETIC, clear=True),
+                patch.object(fw, "download_file", side_effect=fake_download),
+                patch.object(fw, "query_firmware_api", side_effect=forbidden),
+                patch.object(fw, "_decrypt_xota", fake_decrypt),
+            ):
+                result = fw.download_official_firmware("x4_pro", "en", td,
+                                                       version="7.6.8")
+        self.assertTrue(result.endswith("xteink_x4_pro_V7.6.8.bin"), result)
+        self.assertEqual(downloaded, ["https://example.test/old.xota"])
+
+    def test_unknown_version_error_does_not_touch_network(self):
+        fw = _firmware()
+        with (
+            tempfile.TemporaryDirectory() as td,
+            patch.dict(fw.FIRMWARE_VERSIONS, self.SYNTHETIC, clear=True),
+            patch.object(fw, "query_firmware_api",
+                         side_effect=AssertionError("no debe consultarse")),
+            self.assertRaises(RuntimeError) as ctx,
+        ):
+            fw.download_official_firmware("x4_pro", "en", td, version="99.99.99")
+        self.assertIn("no registrada", str(ctx.exception))
+        self.assertIn("V9.9.9", str(ctx.exception))  # enumera lo disponible
+
+    def test_api_down_falls_back_to_newest_history_entry(self):
+        result, downloaded = self._run("x4_pro", "en", None, api_down=True)
+        # con la API caída y un historial sintético, la más nueva es V9.9.9
+        self.assertTrue(result.endswith("xteink_x4_pro_V9.9.9.bin"), result)
+        self.assertEqual(downloaded, ["https://example.test/new.xota"])
+
+
+class CrossPointVersionTests(unittest.TestCase):
+    """Selección de release de CrossPoint con `list_crosspoint_releases`
+    simulada (sin red)."""
+
+    RELEASES: ClassVar[list] = [
+        {"tag_name": "xteink-2.1.0", "name": "CrossPoint 2.1.0",
+         "assets": [
+             {"name": "firmware.bin",
+              "browser_download_url": "https://example.test/new-firmware.bin",
+              "size": 100},
+             {"name": "bootloader.bin",
+              "browser_download_url": "https://example.test/bootloader.bin",
+              "size": 50},
+         ]},
+        {"tag_name": "2.0.0", "name": "CrossPoint 2.0.0",
+         "assets": [
+             {"name": "crosspoint-firmware.bin",
+              "browser_download_url": "https://example.test/old-firmware.bin",
+              "size": 90},
+         ]},
+    ]
+
+    def _run(self, version):
+        fw = _firmware()
+        with tempfile.TemporaryDirectory() as td:
+            downloaded = []
+
+            def fake_download(url, output_path, expected_size=0, expected_sha256=None):
+                downloaded.append((url, expected_size))
+                Path(output_path).write_bytes(b"FAKE")
+                return str(output_path)
+
+            with (
+                patch.object(fw, "list_crosspoint_releases",
+                             return_value=self.RELEASES),
+                patch.object(fw, "download_file", side_effect=fake_download),
+            ):
+                result = fw.download_crosspoint("x4_pro", td, version=version)
+            return result, downloaded
+
+    def test_explicit_version_matches_tag(self):
+        result, downloaded = self._run("2.0.0")
+        self.assertTrue(result.endswith("crosspoint-2.0.0.bin"), result)
+        self.assertEqual(downloaded,
+                         [("https://example.test/old-firmware.bin", 90)])
+
+    def test_explicit_version_ignores_v_prefix_and_case(self):
+        for variant in ("v2.1.0", "V2.1.0", "2.1.0"):
+            with self.subTest(variant=variant):
+                result, downloaded = self._run(variant)
+                self.assertTrue(result.endswith("crosspoint-xteink-2.1.0.bin"),
+                                result)
+                self.assertEqual(len(downloaded), 1)
+
+    def test_explicit_version_matches_name_when_tag_missing(self):
+        releases = [
+            {"tag_name": "", "name": "xteink-3.0.0",
+             "assets": [{"name": "firmware.bin",
+                         "browser_download_url": "https://example.test/f.bin",
+                         "size": 1}]},
+        ]
+        fw = _firmware()
+        with tempfile.TemporaryDirectory() as td:
+            with (
+                patch.object(fw, "list_crosspoint_releases", return_value=releases),
+                patch.object(fw, "download_file",
+                             side_effect=lambda u, o, s=0: Path(o).write_bytes(b"X")),
+            ):
+                result = fw.download_crosspoint("x4_pro", td, version="3.0.0")
+            self.assertTrue(result.endswith("crosspoint-unknown.bin"), result)
+            self.assertTrue(Path(result).exists())
+
+    def test_unknown_version_error_lists_available_tags(self):
+        fw = _firmware()
+        with (
+            tempfile.TemporaryDirectory() as td,
+            patch.object(fw, "list_crosspoint_releases",
+                         return_value=self.RELEASES),
+            self.assertRaises(RuntimeError) as ctx,
+        ):
+            fw.download_crosspoint("x4_pro", td, version="9.9.9")
+        msg = str(ctx.exception)
+        self.assertIn("no encontrada", msg)
+        self.assertIn("xteink-2.1.0", msg)
+        self.assertIn("2.0.0", msg)
+
+    def test_release_without_firmware_bin_raises(self):
+        releases = [
+            {"tag_name": "1.0.0", "name": "1.0.0",
+             "assets": [{"name": "bootloader.bin",
+                         "browser_download_url": "https://example.test/b.bin",
+                         "size": 1}]},
+        ]
+        fw = _firmware()
+        with (
+            tempfile.TemporaryDirectory() as td,
+            patch.object(fw, "list_crosspoint_releases", return_value=releases),
+            self.assertRaises(RuntimeError) as ctx,
+        ):
+            fw.download_crosspoint("x4_pro", td, version="1.0.0")
+        self.assertIn("firmware.bin", str(ctx.exception))
 
 
 class FallbackDownloadRegressionTests(unittest.TestCase):
@@ -269,6 +542,35 @@ class CliSyntaxTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("--model", proc.stdout)
+
+    def test_help_lists_version_flags(self):
+        import subprocess
+
+        proc = subprocess.run(
+            [sys.executable, str(REPO / "bin" / "xteink-fw"), "--help"],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("--version", proc.stdout)
+        self.assertIn("--list-versions", proc.stdout)
+        # Epílogo: por defecto siempre la última versión disponible
+        self.assertIn("ÚLTIMA", proc.stdout)
+
+    def test_list_versions_exits_zero(self):
+        # Seguro sin red: un fallo de la API de GitHub se captura e imprime,
+        # y el proceso debe salir con código 0.
+        import subprocess
+
+        proc = subprocess.run(
+            [sys.executable, str(REPO / "bin" / "xteink-fw"), "--list-versions"],
+            capture_output=True, text=True, timeout=90, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("Versiones oficiales disponibles", proc.stdout)
+        # Entradas reales del historial local
+        self.assertIn("V7.6.8", proc.stdout)
+        self.assertIn("V6.5.5", proc.stdout)
+        self.assertIn("Rescue OS", proc.stdout)
 
     def test_suite_help_exits_zero(self):
         import subprocess

@@ -6,6 +6,13 @@
 # every repo-owned file. The only local deviation is a per-file ignore for the
 # one vendored, hardware-flashing artifact that must stay byte-for-byte
 # identical to its upstream source (see docs/nvs-region.md, Método 2).
+#
+# `include` extends ruff's default discovery (*.py, *.pyi) to also cover
+# bin/xteink-fw: it is the main CLI entrypoint but ships WITHOUT a .py
+# extension (shebang script), so `ruff check .` would otherwise never scan
+# it. With this, the CI gate lints every repo-owned Python file.
+
+include = ["*.py", "*.pyi", "bin/xteink-fw"]
 
 [lint.per-file-ignores]
 # bin/xteink_nvs_region.py is vendored byte-for-byte from the upstream NVS

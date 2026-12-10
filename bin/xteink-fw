@@ -12,6 +12,8 @@ Opciones:
     --model <x4_pro|x4|x3>     Forzar modelo
     --region <en|ch>           Forzar región
     --type <official|rescue|crosspoint>   Forzar tipo de firmware
+    --version <VER>            Versión concreta (por defecto: la última)
+    --list-versions            Mostrar versiones disponibles y salir
     --output <dir>             Directorio de salida
     --sd <mount>               Montaje de la SD
     --help                     Ayuda
@@ -27,10 +29,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / "lib"))
 
 from firmware import (
+    FIRMWARE_VERSIONS,
     copy_to_sd,
     download_crosspoint,
     download_official_firmware,
     download_rescue_os,
+    list_crosspoint_releases,
     list_sd_mounts,
     print_sd_flash_instructions,
 )
@@ -89,7 +93,15 @@ Ejemplos:
   ./bin/xteink-fw --model x4_pro           # Forzar X4 Pro
   ./bin/xteink-fw --model x4 --region ch   # X4 firmware chino
   ./bin/xteink-fw --type rescue            # Solo Rescue OS
+  ./bin/xteink-fw --version 7.6.8          # Versión concreta (historial local)
+  ./bin/xteink-fw --list-versions          # Versiones disponibles y salir
   ./bin/xteink-fw --sd /run/media/user/SD  # Copiar a SD
+
+Notas sobre versiones:
+  - Por defecto siempre se descarga LA ÚLTIMA versión disponible.
+  - Firmware oficial: la API solo expone la última versión; las versiones
+    antiguas salen del historial local (--list-versions las muestra).
+  - CrossPoint: el historial completo está en GitHub y se lista en vivo.
         """
     )
     parser.add_argument("--model", choices=["x4_pro", "x4", "x3"],
@@ -98,12 +110,42 @@ Ejemplos:
                         help="Forzar región (en=inglés, ch=chino)")
     parser.add_argument("--type", choices=["official", "rescue", "crosspoint"],
                         dest="fw_type", help="Forzar tipo de firmware")
+    parser.add_argument("--version", metavar="VER",
+                        help="Versión concreta de firmware (por defecto: la última)")
+    parser.add_argument("--list-versions", action="store_true",
+                        dest="list_versions",
+                        help="Mostrar versiones disponibles y salir")
     parser.add_argument("--output", help="Directorio de salida")
     parser.add_argument("--sd", help="Ruta del montaje de la SD")
     parser.add_argument("--no-sd", action="store_true",
                         help="No copiar a la SD")
     args = parser.parse_args()
-    
+
+    # ============================================================
+    # 0. --list-versions: salir antes de cualquier menú
+    # ============================================================
+    if args.list_versions:
+        print("Versiones oficiales disponibles (historial local):")
+        for model_key in ("x4_pro", "x4", "x3"):
+            regions = FIRMWARE_VERSIONS.get(model_key, {})
+            for region_key in ("en", "ch"):
+                entries = regions.get(region_key, [])
+                versions = ", ".join(e["version"] for e in entries) if entries else "(ninguna)"
+                print(f"  {model_key} {region_key}: {versions}")
+        print("\nCrossPoint (releases en GitHub, más recientes primero):")
+        try:
+            releases = list_crosspoint_releases()
+            if releases:
+                for release in releases:
+                    tag = release.get("tag_name") or release.get("name") or "(sin nombre)"
+                    print(f"  {tag}")
+            else:
+                print("  (ninguna release publicada)")
+        except RuntimeError as e:
+            print(f"  (no disponibles ahora: {e})")
+        print("\nRescue OS: una sola versión (v1.1, adjunto de note.com)")
+        sys.exit(0)
+
     # Cabecera
     print("=" * 60)
     print("  XTEINK FIRMWARE DOWNLOADER v1.0")
@@ -166,13 +208,60 @@ Ejemplos:
         region = ["en", "ch"][region_idx]
     
     # ============================================================
-    # 4. Directorio de salida
+    # 4. Seleccionar versión (por defecto: la última disponible)
+    # ============================================================
+    version = args.version  # None => la última disponible
+    if version is None and fw_type == "rescue":
+        print("\n  Rescue OS solo tiene una versión (v1.1); no hay menú de versión")
+    elif version is None and fw_type == "official":
+        entries = FIRMWARE_VERSIONS.get(model, {}).get(region, [])
+        version_options = ["Última disponible (por defecto)"]
+        for entry in entries:
+            label = entry["version"]
+            if entry.get("download_url") is None:
+                label += "  (sin URL de descarga registrada)"
+            version_options.append(label)
+        v_idx = prompt_choice(
+            f"¿Qué versión de {model.upper()} ({region.upper()})?",
+            version_options,
+            default=0,
+        )
+        if v_idx > 0:
+            version = entries[v_idx - 1]["version"]
+    elif version is None and fw_type == "crosspoint":
+        try:
+            releases = list_crosspoint_releases()
+            tags = [
+                (r.get("tag_name") or r.get("name") or "").strip()
+                for r in releases
+            ]
+            tags = [t for t in tags if t]
+        except RuntimeError:
+            tags = []
+        if tags:
+            version_options = ["Última disponible (por defecto)"] + tags
+            v_idx = prompt_choice(
+                "¿Qué versión de CrossPoint?",
+                version_options,
+                default=0,
+            )
+            if v_idx > 0:
+                version = tags[v_idx - 1]
+        else:
+            print("\n  Historial de CrossPoint no disponible ahora; se usará la última")
+    if version is not None:
+        print(f"\nVersión solicitada: {version}")
+    else:
+        print("\nVersión: la última disponible (por defecto)")
+
+    # ============================================================
+    # 5. Directorio de salida
     # ============================================================
     output_dir = args.output or str(Path.home() / "Descargas" / "xteink-firmware")
     print(f"\nDirectorio de salida: {output_dir}")
     
     # ============================================================
-    # 5. Descargar firmware
+    # 6. Descargar firmware
     # ============================================================
     firmware_path = None
     rescue_paths = None
@@ -182,7 +271,8 @@ Ejemplos:
             print(f"\n{'='*60}")
             print(f"Descargando firmware OFICIAL de {model.upper()} ({region.upper()})")
             print(f"{'='*60}")
-            firmware_path = download_official_firmware(model, region, output_dir)
+            firmware_path = download_official_firmware(model, region, output_dir,
+                                                       version=version)
             
         elif fw_type == "rescue":
             print(f"\n{'='*60}")
@@ -197,7 +287,7 @@ Ejemplos:
             print(f"\n{'='*60}")
             print(f"Descargando CROSSPOINT para {model.upper()}")
             print(f"{'='*60}")
-            firmware_path = download_crosspoint(model, output_dir)
+            firmware_path = download_crosspoint(model, output_dir, version=version)
     
     except RuntimeError as e:
         print(f"\n  ERROR: {e}")
@@ -205,7 +295,7 @@ Ejemplos:
     except KeyboardInterrupt:
         print("\n  Cancelado por el usuario")
         sys.exit(1)
-    except (RuntimeError, OSError, urllib.error.URLError, json.JSONDecodeError) as e:
+    except (OSError, urllib.error.URLError, json.JSONDecodeError) as e:
         print(f"\n  ERROR inesperado: {e}")
         import traceback
         traceback.print_exc()
@@ -216,7 +306,7 @@ Ejemplos:
         sys.exit(1)
     
     # ============================================================
-    # 6. Copiar a SD (opcional)
+    # 7. Copiar a SD (opcional)
     # ============================================================
     do_sd = not args.no_sd
     
@@ -255,7 +345,7 @@ Ejemplos:
             do_sd = False
     
     # ============================================================
-    # 7. Imprimir instrucciones
+    # 8. Imprimir instrucciones
     # ============================================================
     print(f"\n{'='*60}")
     print("RESULTADO")
@@ -264,6 +354,8 @@ Ejemplos:
     print(f"  Tipo: {fw_type.upper()}")
     if region and fw_type == "official":
         print(f"  Región: {region.upper()}")
+    if version is not None:
+        print(f"  Versión: {version}")
     print(f"  Firmware: {firmware_path}")
     if rescue_paths and fw_type == "rescue":
         print(f"  Bootloader: {rescue_paths['bootloader']}")
@@ -288,7 +380,7 @@ Ejemplos:
         print("  - Usa esptool o Rescue OS para flashear")
     
     # ============================================================
-    # 8. Mensaje final
+    # 9. Mensaje final
     # ============================================================
     print(f"\n{'='*60}")
     print("  ¡Listo! Firmware disponible en:")

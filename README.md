@@ -12,6 +12,8 @@ Herramienta interactiva de línea de comandos para descargar firmware oficial de
 - **Tipos de firmware**:
   - **Oficial**: descarga del API de XTEINK, descifra si es necesario
   - **Full-flash para otro firmware**: Rescue OS (rescate/region reset), CrossPoint (custom OS)
+- **Versiones**: por defecto siempre la última disponible; versiones
+  antiguas seleccionables con `--version` / `--list-versions` (ver [Versiones](#versiones))
 - **Preparación de SD**: copia el firmware a la tarjeta SD para flasheo manual
 - **Verificación**: SHA256 del firmware descargado
 
@@ -23,13 +25,45 @@ Herramienta interactiva de línea de comandos para descargar firmware oficial de
 
 # O con Python directamente
 python3 bin/xteink-fw
+
+# Versión concreta y listado de disponibles
+./bin/xteink-fw --version 7.6.8
+./bin/xteink-fw --list-versions
 ```
 
 La herramienta te pedirá:
 1. Modelo del dispositivo (X4 Pro, X4, X3)
 2. Tipo de firmware (Oficial, Rescue OS, CrossPoint)
 3. Región (Inglés/Chino) para firmware oficial
-4. Si quieres copiar a la tarjeta SD (ruta montada)
+4. Versión de firmware (por defecto **la última disponible**; ver [Versiones](#versiones))
+5. Si quieres copiar a la tarjeta SD (ruta montada)
+
+## Versiones
+
+**Por defecto siempre se descarga la última versión disponible**, sin
+configuración: el firmware oficial sale de la API en vivo de XTEINK y
+CrossPoint de la release más reciente en GitHub. Cuando el fabricante publica
+una actualización, la herramienta la sirve sola, sin cambios de código.
+
+- **Elegir una versión antigua**: menú interactivo (opción de versión tras
+  elegir tipo) o `--version 7.6.8` en la CLI. El token se acepta con o sin
+  prefijo `v`/`V`/`xteink-` y sin distinguir mayúsculas.
+- **Ver qué hay disponible**: `--list-versions` muestra el historial local de
+  firmware oficial y las releases de CrossPoint en vivo, y sale (funciona sin
+  red para la parte oficial).
+- **Límite del API oficial**: la API de XTEINK solo expone la última versión,
+  no hay endpoint de historial. Las versiones antiguas del firmware oficial
+  se sirven desde el historial local `FIRMWARE_VERSIONS` en `lib/firmware.py`
+  (instantáneas reales de los CDN oficiales; si una URL rota, se elimina la
+  entrada y el resto sigue funcionando). CrossPoint sí expone historial
+  completo en GitHub.
+- **Añadir una versión al historial**: agregar una entrada al final de la
+  lista de `FIRMWARE_VERSIONS[modelo][region]` (más nueva primero) con los
+  campos `version`, `download_url`, `size` y `sha256` copiados de la respuesta
+  real de la API. Es la única tarea de mantenimiento; la descarga por defecto
+  no la necesita.
+- **Rescue OS**: una sola versión (v1.1), sin menú de selección.
+
 
 ## Requisitos
 
@@ -74,14 +108,15 @@ xteink-firmware-downloader/
 | X4 | `api-prod.xteink.cc` / `api-prod.xteink.cn` | `ESP32C3` |
 | X3 | `api-prod.xteink.cc` / `api-prod.xteink.cn` | `ESP32C3_X3` |
 
-> **Fallback = instantánea con fecha.** Cuando la API en vivo no responde, se usa
-> `FIRMWARE_FALLBACK` en `lib/firmware.py`. Esas URLs, `size` y `sha256` son una
-> **copia puntual** de los CDN oficiales (las rutas del CDN llevan marca de
-> subida, p. ej. `.../20260922_.../`), **no son estables**: si el proveedor rota o
-> re-subee el binario, la URL puede dejar de funcionar y el hash fijado puede
-> quedar desfasado. `download_file` solo **avisa** de una discrepancia de
-> tamaño/hash; no la rechaza. La fuente primaria sigue siendo la API de
-> actualización en vivo (`query_firmware_api`).
+> **Fallback = instantáneas con fecha.** Cuando la API en vivo no responde, se
+> usa el historial local `FIRMWARE_VERSIONS` en `lib/firmware.py`. Sus URLs,
+> `size` y `sha256` son una **copia puntual** de los CDN oficiales (las rutas
+> del CDN llevan marca de subida, p. ej. `.../20260922_.../`), **no son
+> estables**: si el proveedor rota o re-subee el binario, la URL puede dejar
+> de funcionar y el hash fijado puede quedar desfasado. `download_file` solo
+> **avisa** de una discrepancia de tamaño/hash; no la rechaza. La fuente
+> primaria sigue siendo la API de actualización en vivo (`query_firmware_api`),
+> que además siempre sirve la última versión.
 
 ## Descifrado .xota
 
