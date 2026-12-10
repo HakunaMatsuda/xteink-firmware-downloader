@@ -33,11 +33,12 @@ La herramienta te pedirá:
 
 ## Requisitos
 
-- Python 3.8+
-- `cryptography` (para descifrar firmware .xota)
+- Python 3.10+ (las anotaciones `str | None` de `lib/firmware.py` se evalúan en tiempo de ejecución y exigen 3.10)
+- Dependencias de runtime (ver `requirements.txt`):
   ```bash
-  pip install cryptography
+  pip install -r requirements.txt
   ```
+  Solo `cryptography` (para descifrar firmware .xota del X4 Pro); su importación es perezosa, el resto de la herramienta funciona sin ella.
 - Opcional: `esptool` (para flashear por USB)
   ```bash
   pip install esptool pyserial
@@ -48,7 +49,8 @@ La herramienta te pedirá:
 ```
 xteink-firmware-downloader/
 ├── bin/
-│   └── xteink-fw              # Script principal interactivo
+│   ├── xteink-fw              # Script principal interactivo
+│   └── xteink_nvs_region.py   # CLI de región NVS vía esptool (ver docs/nvs-region.md)
 ├── lib/
 │   └── firmware.py            # Lógica de descarga y descifrado
 ├── docs/
@@ -59,6 +61,7 @@ xteink-firmware-downloader/
 │   ├── comprobar-lint.py      # Lint ratchet (ruff)
 │   ├── comprobar-tipos.py     # Compilación de módulos Python
 │   └── comprobar-secretos.py  # Búsqueda de secretos offline
+├── requirements.txt           # Dependencia de runtime (cryptography)
 ├── README.md
 └── LICENSE
 ```
@@ -70,6 +73,15 @@ xteink-firmware-downloader/
 | X4 Pro | `api-prod.xteink.cc` | `ESP32S3_X4_TL_SSD1677` |
 | X4 | `api-prod.xteink.cc` / `api-prod.xteink.cn` | `ESP32C3` |
 | X3 | `api-prod.xteink.cc` / `api-prod.xteink.cn` | `ESP32C3_X3` |
+
+> **Fallback = instantánea con fecha.** Cuando la API en vivo no responde, se usa
+> `FIRMWARE_FALLBACK` en `lib/firmware.py`. Esas URLs, `size` y `sha256` son una
+> **copia puntual** de los CDN oficiales (las rutas del CDN llevan marca de
+> subida, p. ej. `.../20260922_.../`), **no son estables**: si el proveedor rota o
+> re-subee el binario, la URL puede dejar de funcionar y el hash fijado puede
+> quedar desfasado. `download_file` solo **avisa** de una discrepancia de
+> tamaño/hash; no la rechaza. La fuente primaria sigue siendo la API de
+> actualización en vivo (`query_firmware_api`).
 
 ## Descifrado .xota
 

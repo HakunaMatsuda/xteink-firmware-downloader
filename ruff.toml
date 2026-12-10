@@ -1,0 +1,35 @@
+# Ruff configuration for xteink-firmware-downloader.
+#
+# This repo has NO custom [lint] select; it runs on ruff's built-in default
+# rule set (which is broad: E4/E7/E9/F + I001, EXE*, PLW*, PIE*, ...). We do
+# NOT set `select` here on purpose, so that default breadth is preserved for
+# every repo-owned file. The only local deviation is a per-file ignore for the
+# one vendored, hardware-flashing artifact that must stay byte-for-byte
+# identical to its upstream source (see docs/nvs-region.md, Método 2).
+
+[lint.per-file-ignores]
+# bin/xteink_nvs_region.py is vendored byte-for-byte from the upstream NVS
+# region tool. It is a security-critical esptool/flash artifact; we must not
+# edit it (provenance + no risk of altering hardware-write behavior). The
+# rules below are the ones that fire on the untouched upstream file. They are
+# suppressed here ONLY for this file; all first-party code stays fully strict.
+#
+#   EXE001   shebang present but file not executable (upstream ships non-exec)
+#   I001     import block not sorted (upstream ordering preserved)
+#   F401     tempfile/shutil imported but unused (kept for upstream parity)
+#   PLW1510  subprocess.run without check= (error handling is intentional:
+#            run_esptool inspects returncode and returns None on failure)
+#   F841     page-layout / length locals assigned for documentation parity
+#   F541     f-string without placeholders (upstream logging style)
+#   PIE808   unnecessary range start (upstream style)
+#   PIE810   startswith with a tuple (upstream style)
+"bin/xteink_nvs_region.py" = [
+    "EXE001",
+    "I001",
+    "F401",
+    "PLW1510",
+    "F841",
+    "F541",
+    "PIE808",
+    "PIE810",
+]

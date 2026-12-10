@@ -57,18 +57,28 @@ API_PRODUCTION = {
     },
 }
 
-# URLs directas de firmware (fallback)
+# URLs directas de firmware (fallback).
+#
+# INSTANTÁNEA CON FECHA (snapshot): estas URLs, `size` y `sha256` son una copia
+# puntual de los CDN oficiales tomada en el momento de la captura (las rutas del
+# CDN llevan marca de subida, p. ej. .../20260922_.../ y .../202610/23/...). No
+# son estables: si el proveedor rota, borra o re-subee el binario, la URL puede
+# dejar de responder y el `sha256`/`size` fijados pueden quedar desfasados.
+# `download_file` solo AVISA de una discrepancia de tamaño/hash; no la rechaza.
+# Por eso este fallback es un último recurso y la fuente primaria sigue siendo
+# `query_firmware_api` (API de actualización en vivo). Actualiza este bloque
+# cuando se capture una versión nueva.
 FIRMWARE_FALLBACK = {
     "x4_pro": {
         "en": {
             "version": "V7.6.8",
-            "url": "https://overseas-cdn-file.xteink.com/firmware/encrypted/ESP32S3_X4_TL_SSD1677/457f03d2-0171-45fc-a18b-0792042bc40e/ota_type_1/xteink_app_update_x4pro_7.6.8_20260922_191833_227B_E7F6.xota",
+            "download_url": "https://overseas-cdn-file.xteink.com/firmware/encrypted/ESP32S3_X4_TL_SSD1677/457f03d2-0171-45fc-a18b-0792042bc40e/ota_type_1/xteink_app_update_x4pro_7.6.8_20260922_191833_227B_E7F6.xota",
             "size": 6250842,
             "sha256": "f68533a8c55c55144303605e6497a0178215d477ec2642375814e00612afe087",
         },
         "ch": {
             "version": "V7.6.8",
-            "url": None,  # No hay URL CH para X4 Pro
+            "download_url": None,  # No hay URL CH para X4 Pro
             "size": 0,
             "sha256": None,
         },
@@ -76,13 +86,13 @@ FIRMWARE_FALLBACK = {
     "x4": {
         "en": {
             "version": "V6.5.5",
-            "url": "https://overseas-cdn-file.xteink.com/admin_uploads/firmware/202610/23/b9dced8c-45d7-4a2b-a13a-aed22e9e0bc0/V6.5.5-X4-EN-PROD-1023_101750.bin",
+            "download_url": "https://overseas-cdn-file.xteink.com/admin_uploads/firmware/202610/23/b9dced8c-45d7-4a2b-a13a-aed22e9e0bc0/V6.5.5-X4-EN-PROD-1023_101750.bin",
             "size": 0,
             "sha256": None,
         },
         "ch": {
             "version": "V6.5.5",
-            "url": "https://domestic-cdn-file.xteink.cn/admin_uploads/firmware/202610/23/751e134f-22b1-4a00-bbfa-0942593ef867/V6.5.5-X4-CH-PROD-1023_101750.bin",
+            "download_url": "https://domestic-cdn-file.xteink.cn/admin_uploads/firmware/202610/23/751e134f-22b1-4a00-bbfa-0942593ef867/V6.5.5-X4-CH-PROD-1023_101750.bin",
             "size": 0,
             "sha256": None,
         },
@@ -90,13 +100,13 @@ FIRMWARE_FALLBACK = {
     "x3": {
         "en": {
             "version": "V6.5.5",
-            "url": "https://overseas-cdn-file.xteink.com/admin_uploads/firmware/202610/23/b9dced8c-45d7-4a2b-a13a-aed22e9e0bc0/V6.5.5-X3-EN-PROD-1023_101750.bin",
+            "download_url": "https://overseas-cdn-file.xteink.com/admin_uploads/firmware/202610/23/b9dced8c-45d7-4a2b-a13a-aed22e9e0bc0/V6.5.5-X3-EN-PROD-1023_101750.bin",
             "size": 0,
             "sha256": None,
         },
         "ch": {
             "version": "V6.5.5",
-            "url": "https://domestic-cdn-file.xteink.cn/admin_uploads/firmware/202610/23/751e134f-22b1-4a00-bbfa-0942593ef867/V6.5.5-X3-CH-PROD-1023_101750.bin",
+            "download_url": "https://domestic-cdn-file.xteink.cn/admin_uploads/firmware/202610/23/751e134f-22b1-4a00-bbfa-0942593ef867/V6.5.5-X3-CH-PROD-1023_101750.bin",
             "size": 0,
             "sha256": None,
         },

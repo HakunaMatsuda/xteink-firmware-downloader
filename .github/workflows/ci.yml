@@ -1,0 +1,47 @@
+name: CI
+
+# Dos gates, idénticos a los certificados localmente:
+#   1) ruff check .      -> 0 errores (config: ruff.toml en la raíz del repo)
+#   2) tests/correr.py   -> imprime "<n> pruebas | <n> ok | <n> fallos" y sale 0
+#
+# NOTA: este repo aún no tiene remote git; el workflow queda listo para cuando
+# se publique en GitHub (decisión explícita del usuario: construirlo igualmente).
+# Las versiones de Python cubren el rango documentado en el README (>= 3.10):
+# mínimo (3.10), intermedio (3.12) y actual (3.14).
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12", "3.14"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          # ruff fijado a la versión con la que se certificó el gate local
+          # (0.16.10). Descomentar/floatear si se sube el ruff del repo.
+          python -m pip install "ruff==0.16.10"
+
+      - name: Ruff (0 errores)
+        run: python -m ruff check .
+
+      - name: Suite de pruebas (0 fallos)
+        run: python tests/correr.py

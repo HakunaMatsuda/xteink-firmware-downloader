@@ -1,0 +1,4 @@
+# Única dependencia de runtime: descifrado AES-128-CTR del firmware .xota (X4 Pro).
+# Import perezoso en lib/firmware.py::_decrypt_xota; el resto de la herramienta
+# (firmware .bin de X4/X3, descarga por URL) funciona sin ella.
+cryptography>=42.0

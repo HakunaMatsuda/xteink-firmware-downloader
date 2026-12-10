@@ -28,8 +28,14 @@ La región del firmware se almacena en la partición NVS de la flash:
 
 ### Método 2: Script Python (esptool + NVS)
 ```bash
-# Requiere esptool y pyserial
-python3 xteink_nvs_region.py --set-region 2
+# Requiere esptool y pyserial.
+# CLI real del script vendorizado en bin/xteink_nvs_region.py:
+#   python3 bin/xteink_nvs_region.py <port> <action>
+# Acciones: read | dump | set-0 | set-2
+# Ejemplo — leer la región actual:
+python3 bin/xteink_nvs_region.py /dev/ttyUSB0 read
+# Ejemplo — cambiar a Global (región 2):
+python3 bin/xteink_nvs_region.py /dev/ttyUSB0 set-2
 ```
 
 El script:
