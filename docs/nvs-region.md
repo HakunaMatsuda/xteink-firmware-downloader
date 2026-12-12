@@ -47,6 +47,20 @@ El script:
 
 > **Advertencia:** Este método requiere acceso serial. El dispositivo debe estar en modo ROM (pogo pin USB).
 
+#### Desviaciones locales (respecto del original vendorizado)
+El script se vendorizó del original upstream, pero aplica tres correcciones
+locales que NO alteran el comportamiento de escritura en flash:
+1. `esptool` se busca en el `PATH` (`shutil.which`) y la ruta del venv
+   `/tmp/xteink-venv/bin/esptool` queda solo como fallback (la ruta
+   hardcodeada no existe en otras máquinas).
+2. El backup de la NVS se guarda en el directorio actual con marca de tiempo
+   (`xteink_nvs_backup_<fecha>.bin`) en vez de `/tmp` (se pierde al reiniciar
+   y un nombre fijo se sobrescribe entre ejecuciones).
+3. Se eliminó una línea placeholder muerta y peligrosa
+   (`new_data[find_blob_offset(...)::] = new_data`): mutaba un buffer local
+   que se descartaba sin usar; la reescritura real la hace `_rewrite_blob`.
+   Pendiente: reportar estas correcciones upstream.
+
 ## Verificar región
 - **Rescue OS**: El menú muestra la región actual.
 - **App XTEINK Global**: Si la app se puede vincular, la región es correcta.

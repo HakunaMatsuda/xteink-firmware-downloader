@@ -4,8 +4,11 @@
 # rule set (which is broad: E4/E7/E9/F + I001, EXE*, PLW*, PIE*, ...). We do
 # NOT set `select` here on purpose, so that default breadth is preserved for
 # every repo-owned file. The only local deviation is a per-file ignore for the
-# one vendored, hardware-flashing artifact that must stay byte-for-byte
-# identical to its upstream source (see docs/nvs-region.md, Método 2).
+# one vendored, hardware-flashing artifact (see docs/nvs-region.md, Método 2).
+# That file is vendored from upstream with THREE small local fixes, documented
+# in docs/nvs-region.md ("Desviaciones locales"): esptool lookup via PATH,
+# timestamped backup in the CWD (not /tmp), and removal of a dead, unsafe
+# placeholder slice-assign. None of them alters flash-write behavior.
 #
 # `include` extends ruff's default discovery (*.py, *.pyi) to also cover
 # bin/xteink-fw: it is the main CLI entrypoint but ships WITHOUT a .py
@@ -15,11 +18,12 @@
 include = ["*.py", "*.pyi", "bin/xteink-fw"]
 
 [lint.per-file-ignores]
-# bin/xteink_nvs_region.py is vendored byte-for-byte from the upstream NVS
-# region tool. It is a security-critical esptool/flash artifact; we must not
-# edit it (provenance + no risk of altering hardware-write behavior). The
-# rules below are the ones that fire on the untouched upstream file. They are
-# suppressed here ONLY for this file; all first-party code stays fully strict.
+# bin/xteink_nvs_region.py is vendored from the upstream NVS region tool (with
+# the three local fixes noted above and in docs/nvs-region.md). It is a
+# security-critical esptool/flash artifact; edits beyond those fixes are out of
+# scope (provenance + no risk of altering hardware-write behavior). The rules
+# below are the ones that fire on the upstream-style file. They are suppressed
+# here ONLY for this file; all first-party code stays fully strict.
 #
 #   EXE001   shebang present but file not executable (upstream ships non-exec)
 #   I001     import block not sorted (upstream ordering preserved)
@@ -30,6 +34,8 @@ include = ["*.py", "*.pyi", "bin/xteink-fw"]
 #   F541     f-string without placeholders (upstream logging style)
 #   PIE808   unnecessary range start (upstream style)
 #   PIE810   startswith with a tuple (upstream style)
+#   DTZ005   datetime.now() without tz: the timestamp is only used to name the
+#            local backup file, so timezone-awareness is irrelevant here
 "bin/xteink_nvs_region.py" = [
     "EXE001",
     "I001",
@@ -39,4 +45,5 @@ include = ["*.py", "*.pyi", "bin/xteink-fw"]
     "F541",
     "PIE808",
     "PIE810",
+    "DTZ005",
 ]

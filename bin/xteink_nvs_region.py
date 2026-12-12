@@ -31,6 +31,7 @@ import struct
 import subprocess
 import tempfile
 import shutil
+from datetime import datetime
 
 # NVS partition location on X4 Pro (8MB flash)
 NVS_OFFSET = 0x9000
@@ -44,8 +45,11 @@ TARGET_FIELD = "region"
 
 def run_esptool(port, args):
     """Run esptool command and return output."""
+    # Local fix: preferir esptool del PATH; la ruta del venv solo como fallback
+    # (la ruta hardcodeada /tmp/xteink-venv no existe en otras máquinas).
+    esptool = shutil.which("esptool") or "/tmp/xteink-venv/bin/esptool"
     cmd = [
-        "/tmp/xteink-venv/bin/esptool",
+        esptool,
         "--chip", "esp32s3",
         "--port", port,
         "--baud", "921600",
@@ -393,14 +397,10 @@ def modify_region(data, target_region):
                 print(f"[*] Changed blob[{region_byte_idx}]: {old_val} -> {target_region}")
 
                 # Write back
-                new_data = bytearray(data)
-                # Find the value offset in the full data
-                # We need to recalculate: the value starts at a specific offset
-                # Let's find it by searching for the old blob bytes
-                old_blob = e["value"]
-                new_data[find_blob_offset(data, old_blob, region_byte_idx):] = new_data  # placeholder
-                # Actually, we need to write the modified blob back at the right position
-                # Let's do this more carefully
+                # Local fix: se eliminó el bloque placeholder que hacía
+                # `new_data[find_blob_offset(...)::] = new_data` (slice-assign
+                # inseguro sobre `new_data`, que además se descartaba sin usar).
+                # La reescritura real la hace _rewrite_blob.
                 return _rewrite_blob(data, e, blob)
             else:
                 print("[!] Could not find region byte in blob")
@@ -529,7 +529,13 @@ def main():
         sys.exit(1)
 
     # Save backup
-    backup_file = "/tmp/xteink_nvs_backup.bin"
+    # Local fix: el backup va al directorio actual con marca de tiempo.
+    # /tmp se pierde al reiniciar y un nombre fijo se sobrescribe entre
+    # ejecuciones (cada ejecución lee un NVS distinto).
+    backup_file = os.path.join(
+        os.getcwd(),
+        f"xteink_nvs_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.bin",
+    )
     with open(backup_file, "wb") as f:
         f.write(data)
     print(f"[+] NVS backup saved to {backup_file}")
