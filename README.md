@@ -15,7 +15,8 @@ Herramienta interactiva de línea de comandos para descargar firmware oficial de
 - **Versiones**: por defecto siempre la última disponible; versiones
   antiguas seleccionables con `--version` / `--list-versions` (ver [Versiones](#versiones))
 - **Preparación de SD**: copia el firmware a la tarjeta SD para flasheo manual
-- **Verificación**: SHA256 del firmware descargado
+- **Verificación**: tamaño y SHA256 del firmware descargado; una discrepancia
+  **rechaza la descarga** (el binario no queda en disco) salvo con `--force`
 
 ## Uso
 
@@ -29,6 +30,12 @@ python3 bin/xteink-fw
 # Versión concreta y listado de disponibles
 ./bin/xteink-fw --version 7.6.8
 ./bin/xteink-fw --list-versions
+
+# Versión de la herramienta (nota: --version <VER> es la versión de FIRMWARE)
+./bin/xteink-fw --tool-version
+
+# Aceptar una descarga cuyo tamaño/hash no cuadra (solo avisa)
+./bin/xteink-fw --force
 ```
 
 La herramienta te pedirá:
@@ -113,10 +120,14 @@ xteink-firmware-downloader/
 > `size` y `sha256` son una **copia puntual** de los CDN oficiales (las rutas
 > del CDN llevan marca de subida, p. ej. `.../20260922_.../`), **no son
 > estables**: si el proveedor rota o re-subee el binario, la URL puede dejar
-> de funcionar y el hash fijado puede quedar desfasado. `download_file` solo
-> **avisa** de una discrepancia de tamaño/hash; no la rechaza. La fuente
-> primaria sigue siendo la API de actualización en vivo (`query_firmware_api`),
-> que además siempre sirve la última versión.
+> de funcionar y el hash fijado puede quedar desfasado. Una discrepancia de
+> tamaño/hash **rechaza la descarga por defecto**: `download_file` borra el
+> fichero y lanza `RuntimeError`; si sabes que el binario es correcto (p. ej.
+> el CDN re-subió el mismo firmware), repite con `--force` para aceptarlo con
+> un aviso. La descarga va a un `.part` y se renombra de forma atómica al
+> terminar, así una descarga interrumpida nunca deja un binario parcial. La
+> fuente primaria sigue siendo la API de actualización en vivo
+> (`query_firmware_api`), que además siempre sirve la última versión.
 
 ## Descifrado .xota
 

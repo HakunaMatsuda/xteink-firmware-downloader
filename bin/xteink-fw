@@ -12,15 +12,18 @@ Opciones:
     --model <x4_pro|x4|x3>     Forzar modelo
     --region <en|ch>           Forzar región
     --type <official|rescue|crosspoint>   Forzar tipo de firmware
-    --version <VER>            Versión concreta (por defecto: la última)
+    --version <VER>            Versión concreta de firmware (por defecto: la última)
     --list-versions            Mostrar versiones disponibles y salir
     --output <dir>             Directorio de salida
     --sd <mount>               Montaje de la SD
+    --force                    Aceptar tamaño/hash que no cuadran (avisa)
+    --tool-version             Mostrar la versión de la herramienta y salir
     --help                     Ayuda
 """
 
 import argparse
 import json
+import os
 import sys
 import urllib.error
 from pathlib import Path
@@ -30,7 +33,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "lib"))
 
 from firmware import (
     FIRMWARE_VERSIONS,
+    TOOL_VERSION,
     copy_to_sd,
+    default_download_dir,
     download_crosspoint,
     download_official_firmware,
     download_rescue_os,
@@ -68,20 +73,6 @@ def prompt_choice(prompt: str, options: list, default: int = 0) -> int:
             sys.exit(0)
 
 
-def prompt_yes_no(prompt: str, default: bool = False) -> bool:
-    """Pedir sí/no."""
-    suffix = " [S/n] " if default else " [n/S] "
-    while True:
-        raw = input(f"{prompt}{suffix}").strip().lower()
-        if raw == "":
-            return default
-        if raw in ("s", "si", "yes", "y"):
-            return True
-        if raw in ("n", "no", "f"):
-            return False
-        print("  Responde S (sí) o N (no)")
-
-
 def main():
     # Parsear argumentos
     parser = argparse.ArgumentParser(
@@ -96,6 +87,7 @@ Ejemplos:
   ./bin/xteink-fw --version 7.6.8          # Versión concreta (historial local)
   ./bin/xteink-fw --list-versions          # Versiones disponibles y salir
   ./bin/xteink-fw --sd /run/media/user/SD  # Copiar a SD
+  ./bin/xteink-fw --force                  # Ignorar verificación tamaño/hash
 
 Notas sobre versiones:
   - Por defecto siempre se descarga LA ÚLTIMA versión disponible.
@@ -119,11 +111,21 @@ Notas sobre versiones:
     parser.add_argument("--sd", help="Ruta del montaje de la SD")
     parser.add_argument("--no-sd", action="store_true",
                         help="No copiar a la SD")
+    parser.add_argument("--force", action="store_true",
+                        help="Aceptar descargas cuyo tamaño/hash no cuadran (solo avisa)")
+    parser.add_argument("--tool-version", action="store_true",
+                        dest="tool_version",
+                        help="Mostrar la versión de la herramienta y salir "
+                             "(--version es la versión de FIRMWARE)")
     args = parser.parse_args()
 
     # ============================================================
-    # 0. --list-versions: salir antes de cualquier menú
+    # 0. Salidas rápidas: --tool-version y --list-versions
     # ============================================================
+    if args.tool_version:
+        print(f"xteink-firmware-downloader {TOOL_VERSION}")
+        sys.exit(0)
+
     if args.list_versions:
         print("Versiones oficiales disponibles (historial local):")
         for model_key in ("x4_pro", "x4", "x3"):
@@ -148,7 +150,7 @@ Notas sobre versiones:
 
     # Cabecera
     print("=" * 60)
-    print("  XTEINK FIRMWARE DOWNLOADER v1.0")
+    print(f"  XTEINK FIRMWARE DOWNLOADER v{TOOL_VERSION}")
     print("  Descarga firmware oficial y alternativo para e-readers")
     print("=" * 60)
     
@@ -257,7 +259,7 @@ Notas sobre versiones:
     # ============================================================
     # 5. Directorio de salida
     # ============================================================
-    output_dir = args.output or str(Path.home() / "Descargas" / "xteink-firmware")
+    output_dir = args.output or os.path.join(default_download_dir(), "xteink-firmware")
     print(f"\nDirectorio de salida: {output_dir}")
     
     # ============================================================
@@ -272,13 +274,13 @@ Notas sobre versiones:
             print(f"Descargando firmware OFICIAL de {model.upper()} ({region.upper()})")
             print(f"{'='*60}")
             firmware_path = download_official_firmware(model, region, output_dir,
-                                                       version=version)
+                                                       version=version, force=args.force)
             
         elif fw_type == "rescue":
             print(f"\n{'='*60}")
             print(f"Descargando RESCUE OS para {model.upper()}")
             print(f"{'='*60}")
-            rescue_paths = download_rescue_os(model, output_dir)
+            rescue_paths = download_rescue_os(model, output_dir, force=args.force)
             firmware_path = rescue_paths["firmware"]
             print(f"\n  Firmware: {rescue_paths['firmware']}")
             print(f"  Bootloader: {rescue_paths['bootloader']}")
@@ -287,7 +289,8 @@ Notas sobre versiones:
             print(f"\n{'='*60}")
             print(f"Descargando CROSSPOINT para {model.upper()}")
             print(f"{'='*60}")
-            firmware_path = download_crosspoint(model, output_dir, version=version)
+            firmware_path = download_crosspoint(model, output_dir, version=version,
+                                                force=args.force)
     
     except RuntimeError as e:
         print(f"\n  ERROR: {e}")

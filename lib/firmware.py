@@ -12,9 +12,14 @@ Soporta:
 import hashlib
 import json
 import os
+import subprocess
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
+
+# Versión de la herramienta (única fuente de verdad; la CLI la imprime)
+TOOL_VERSION = "1.1"
 
 # ============================================================
 # Configuración
@@ -64,9 +69,11 @@ API_PRODUCTION = {
 # CDN llevan marca de subida, p. ej. .../20260922_.../ y .../202610/23/...). No
 # son estables: si el proveedor rota, borra o re-subee el binario, la URL puede
 # dejar de responder y el `sha256`/`size` fijados pueden quedar desfasados.
-# `download_file` solo AVISA de una discrepancia de tamaño/hash; no la rechaza.
-# Por eso este fallback es un último recurso y la fuente primaria sigue siendo
-# `query_firmware_api` (API de actualización en vivo).
+# `download_file` RECHAZA la descarga si el tamaño/hash verificados no
+# coinciden (el binario no se deja en disco); `--force` permite ignorar la
+# verificación conscientemente. Por eso este fallback es un último recurso y la
+# fuente primaria sigue siendo `query_firmware_api` (API de actualización en
+# vivo).
 #
 # LISTA APPEND-ONLY (más nueva primero): nunca borrar ni modificar entradas
 # viejas; una versión nueva se inserta al principio de la lista. La API oficial
@@ -197,11 +204,15 @@ def get_fallback_info(model: str, region: str, version: str | None = None) -> di
 
 # URLs de firmware alternativo
 # Rescue OS v1.1 se distribuye como adjunto de note.com (no hay release en GitHub).
-# El ZIP contiene firmware.bin y bootloader-bin/x4pro_custom_idf601_bootloader.bin
+# El ZIP contiene firmware.bin y bootloader-bin/x4pro_custom_idf601_bootloader.bin.
+# `size`/`sha256` fijados de la captura real del adjunto (2026-12-12); si note.com
+# re-subee el archivo, la verificación fallará y hay que recapturarlos.
 RESCUE_OS_URLS = {
     "x4_pro": {
         "zip": "https://note.com/api/v2/attachments/download/76e13b99b10e57bdcf65ae3b8ea050e5",
         "version": "v1.1",
+        "size": 343218,
+        "sha256": "20e490bc83499539f2417770830a9ef718d0298d2a92920f174d472ab70ad3eb",
     },
 }
 
@@ -242,11 +253,11 @@ def query_firmware_api(model: str, region: str = "en") -> dict:
         url_key = "url_en" if region == "en" else "url_ch"
         url = config[url_key]
 
-    # Construir query string
+    # Construir query string (valores URL-encodeados)
     params = dict(config["params"])
     params["lng"] = region
 
-    query_string = "&".join(f"{k}={v}" for k, v in params.items())
+    query_string = urllib.parse.urlencode(params)
     full_url = f"{url}?{query_string}"
 
     # Hacer request
@@ -265,54 +276,96 @@ def query_firmware_api(model: str, region: str = "en") -> dict:
     return data["data"]
 
 
-def download_file(url: str, output_path: str, expected_size: int = 0, expected_sha256: str | None = None) -> str:
+def download_file(
+    url: str,
+    output_path: str,
+    expected_size: int = 0,
+    expected_sha256: str | None = None,
+    force: bool = False,
+) -> str:
     """
     Descargar un archivo desde URL.
+
+    La descarga va a un fichero `.part` y se renombra de forma atómica al
+    terminar (una descarga interrumpida no deja un binario parcial que parezca
+    válido). Si se proveen `expected_size`/`expected_sha256` y no coinciden, la
+    descarga se RECHAZA: el fichero se borra y se lanza RuntimeError. Con
+    `force=True` la discrepancia solo se advierte y el fichero se conserva.
 
     Args:
         url: URL a descargar
         output_path: Ruta de salida
         expected_size: Tamaño esperado en bytes (0 = no verificar)
         expected_sha256: SHA256 esperado (None = no verificar)
+        force: Ignorar discrepancias de tamaño/hash (solo avisa)
 
     Returns:
         Ruta del archivo descargado
+
+    Raises:
+        RuntimeError: Si la verificación falla y force es False
     """
     print(f"  Descargando: {url}")
     print(f"  Guardando en: {output_path}")
 
-    # Descargar con progreso
-    def _progress(block_num, block_size, total_size):
-        downloaded = block_num * block_size
-        if total_size > 0:
-            percent = min(100, int(downloaded * 100 / total_size))
-            mb_downloaded = downloaded / 1024 / 1024
-            mb_total = total_size / 1024 / 1024
-            print(f"\r  Progreso: {percent}% ({mb_downloaded:.1f}/{mb_total:.1f} MB)", end="", flush=True)
-        else:
-            mb_downloaded = downloaded / 1024 / 1024
-            print(f"\r  Progreso: {mb_downloaded:.1f} MB", end="", flush=True)
+    req = urllib.request.Request(url, headers={"User-Agent": "xteink-fw/1.0"})
+    part_path = f"{output_path}.part"
 
+    # Descargar con progreso
     try:
-        urllib.request.urlretrieve(url, output_path, reporthook=_progress)
+        with urllib.request.urlopen(req, timeout=60) as resp, open(part_path, "wb") as f:
+            length_header = resp.headers.get("Content-Length") if resp.headers else None
+            try:
+                total_size = int(length_header) if length_header else 0
+            except ValueError:
+                total_size = 0
+            downloaded = 0
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                f.write(chunk)
+                downloaded += len(chunk)
+                mb_downloaded = downloaded / 1024 / 1024
+                if total_size > 0:
+                    percent = min(100, int(downloaded * 100 / total_size))
+                    mb_total = total_size / 1024 / 1024
+                    print(f"\r  Progreso: {percent}% ({mb_downloaded:.1f}/{mb_total:.1f} MB)", end="", flush=True)
+                else:
+                    print(f"\r  Progreso: {mb_downloaded:.1f} MB", end="", flush=True)
     except Exception as e:
         print(f"\n  Error de descarga: {e}")
+        if os.path.exists(part_path):
+            os.remove(part_path)
         raise
 
     print()  # Nueva línea
+    os.replace(part_path, output_path)
 
     # Verificar tamaño
     actual_size = os.path.getsize(output_path)
     if expected_size > 0 and actual_size != expected_size:
-        print(f"  ⚠️  Advertencia: tamaño esperado {expected_size}, obtenido {actual_size}")
+        detail = f"tamaño esperado {expected_size}, obtenido {actual_size}"
+        if not force:
+            os.remove(output_path)
+            raise RuntimeError(
+                f"Verificación fallida: {detail}. "
+                "No se deja el binario en disco; usa --force para ignorarlo."
+            )
+        print(f"  ⚠️  Advertencia (--force): {detail}")
 
     # Verificar SHA256
     if expected_sha256:
         sha256 = _compute_sha256(output_path)
         if sha256.lower() != expected_sha256.lower():
-            print("  ⚠️  Advertencia: SHA256 no coincide")
-            print(f"    Esperado: {expected_sha256}")
-            print(f"    Obtenido: {sha256}")
+            detail = f"SHA256 no coincide (esperado {expected_sha256}, obtenido {sha256})"
+            if not force:
+                os.remove(output_path)
+                raise RuntimeError(
+                    f"Verificación fallida: {detail}. "
+                    "No se deja el binario en disco; usa --force para ignorarlo."
+                )
+            print(f"  ⚠️  Advertencia (--force): {detail}")
         else:
             print(f"  ✓ SHA256 verificado: {sha256[:16]}...")
 
@@ -383,11 +436,36 @@ def _decrypt_xota(xota_path: str, output_path: str) -> str:
 # Funciones principales
 # ============================================================
 
+def default_download_dir() -> str:
+    """
+    Directorio de descarga por defecto, respetando el locale del sistema.
+
+    Preferencia: ~/Descargas si existe; si no, la carpeta de descargas del
+    escritorio (xdg-user-dir DOWNLOAD) y, como último recurso, ~/Downloads.
+    Nunca se crea un directorio con nombre inventado.
+    """
+    descargas = Path.home() / "Descargas"
+    if descargas.is_dir():
+        return str(descargas)
+    try:
+        result = subprocess.run(
+            ["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True, timeout=5,
+            check=False,
+        )
+        xdg_dir = result.stdout.strip()
+        if result.returncode == 0 and xdg_dir and os.path.isdir(xdg_dir):
+            return xdg_dir
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return str(Path.home() / "Downloads")
+
+
 def download_official_firmware(
     model: str,
     region: str,
     output_dir: str | None = None,
     version: str | None = None,
+    force: bool = False,
 ) -> str:
     """
     Descargar firmware oficial de XTEINK.
@@ -401,14 +479,15 @@ def download_official_firmware(
     Args:
         model: 'x4_pro', 'x4', 'x3'
         region: 'en' o 'ch'
-        output_dir: Directorio de salida (default: ~/Descargas)
+        output_dir: Directorio de salida (default: carpeta de descargas del sistema)
         version: Versión solicitada; None/'latest'/'última' = la más nueva
+        force: Ignorar discrepancias de tamaño/hash en la verificación
 
     Returns:
         Ruta del firmware descargado
     """
     if output_dir is None:
-        output_dir = str(Path.home() / "Descargas")
+        output_dir = default_download_dir()
 
     os.makedirs(output_dir, exist_ok=True)
 
@@ -426,7 +505,7 @@ def download_official_firmware(
         print(f"\nConsultando API de XTEINK para {model.upper()} ({region})...")
         try:
             info = query_firmware_api(model, region)
-        except (RuntimeError, urllib.error.URLError, json.JSONDecodeError, KeyError):
+        except (RuntimeError, urllib.error.URLError, KeyError):
             print("  API no disponible, usando fallback...")
             info = get_fallback_info(model, region)
 
@@ -451,7 +530,7 @@ def download_official_firmware(
     filename = f"xteink_{model}_{firmware_version}{ext}"
     output_path = os.path.join(output_dir, filename)
 
-    download_file(download_url, output_path, size, sha256)
+    download_file(download_url, output_path, size, sha256, force=force)
 
     # Descifrar si es .xota
     if download_url.endswith(".xota"):
@@ -464,17 +543,19 @@ def download_official_firmware(
         return output_path
 
 
-def download_rescue_os(model: str, output_dir: str | None = None) -> dict:
+def download_rescue_os(model: str, output_dir: str | None = None, force: bool = False) -> dict:
     """
     Descargar Rescue OS (rescate/region reset).
 
     El firmware se distribuye como un único ZIP (adjunto de note.com) que
     contiene firmware.bin y el bootloader. Se descarga el ZIP y se extraen
-    ambos binarios del mismo paquete.
+    ambos binarios del mismo paquete. El ZIP se verifica contra el tamaño y
+    sha256 fijados en RESCUE_OS_URLS (captura de 2026-12-12).
 
     Args:
         model: 'x4_pro'
         output_dir: Directorio de salida
+        force: Ignorar discrepancias de tamaño/hash en la verificación del ZIP
 
     Returns:
         dict con paths de firmware y bootloader
@@ -482,7 +563,7 @@ def download_rescue_os(model: str, output_dir: str | None = None) -> dict:
     import zipfile
 
     if output_dir is None:
-        output_dir = str(Path.home() / "Descargas" / "rescue-os")
+        output_dir = os.path.join(default_download_dir(), "rescue-os")
 
     os.makedirs(output_dir, exist_ok=True)
 
@@ -491,9 +572,15 @@ def download_rescue_os(model: str, output_dir: str | None = None) -> dict:
 
     urls = RESCUE_OS_URLS[model]
 
-    # Descargar el ZIP
+    # Descargar el ZIP (verificado contra size/sha256 fijados)
     zip_path = os.path.join(output_dir, f"rescue-os-{model}-{urls.get('version', 'latest')}.zip")
-    download_file(urls["zip"], zip_path)
+    download_file(
+        urls["zip"],
+        zip_path,
+        urls.get("size", 0),
+        urls.get("sha256"),
+        force=force,
+    )
 
     # Validar que es un ZIP
     if not zipfile.is_zipfile(zip_path):
@@ -577,7 +664,12 @@ def list_crosspoint_releases(per_page: int = 30) -> list:
     raise RuntimeError("Respuesta inesperada de la API de GitHub")
 
 
-def download_crosspoint(model: str, output_dir: str | None = None, version: str | None = None) -> str:
+def download_crosspoint(
+    model: str,
+    output_dir: str | None = None,
+    version: str | None = None,
+    force: bool = False,
+) -> str:
     """
     Descargar firmware CrossPoint (custom OS).
 
@@ -587,16 +679,20 @@ def download_crosspoint(model: str, output_dir: str | None = None, version: str 
     compara contra `tag_name`/`name` de cada release ignorando prefijos
     `v`/`V`/`xteink-` y mayúsculas.
 
+    Si el asset de GitHub incluye `digest` (sha256), se verifica la descarga
+    contra él además del tamaño.
+
     Args:
         model: 'x4_pro'
         output_dir: Directorio de salida
         version: Versión/release solicitada; None = la más reciente
+        force: Ignorar discrepancias de tamaño/hash en la verificación
 
     Returns:
         Ruta del firmware descargado
     """
     if output_dir is None:
-        output_dir = str(Path.home() / "Descargas" / "crosspoint")
+        output_dir = os.path.join(default_download_dir(), "crosspoint")
 
     os.makedirs(output_dir, exist_ok=True)
 
@@ -651,11 +747,17 @@ def download_crosspoint(model: str, output_dir: str | None = None, version: str 
     download_url = firmware_asset["browser_download_url"]
     size = firmware_asset.get("size", 0)
 
+    # GitHub expone `digest` (sha256) en los assets; usarlo si está disponible
+    sha256 = None
+    digest = firmware_asset.get("digest")
+    if isinstance(digest, dict) and digest.get("algorithm") == "sha256":
+        sha256 = digest.get("digest")
+
     print(f"  Versión: {version_label}")
     print(f"  Tamaño: {size/1024/1024:.2f} MB" if size > 0 else "")
 
     output_path = os.path.join(output_dir, f"crosspoint-{version_label}.bin")
-    download_file(download_url, output_path, size)
+    download_file(download_url, output_path, size, sha256, force=force)
 
     return output_path
 

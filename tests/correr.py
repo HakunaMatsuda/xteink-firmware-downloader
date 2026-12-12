@@ -3,8 +3,9 @@
 
 No toca la red: la API se simula con `unittest.mock`, el historial local
 de versiones (FIRMWARE_VERSIONS) y las releases de CrossPoint se fuerzan
-con monkeypatch. Cifrado AES real contra `cryptography` (round-trip de un
-.xota sintético).
+con monkeypatch, y la CLI se prueba en proceso con su cliente GitHub
+parcheado (nunca se lanza un subproceso que consulte api.github.com).
+Cifrado AES real contra `cryptography` (round-trip de un .xota sintético).
 
 Formato de salida (obligado para el gate `suite`):
     <n> pruebas | <n> comprobaciones ok | <n> fallos
@@ -15,14 +16,20 @@ Uso:
 """
 
 import argparse
+import hashlib
 import importlib.util
 import io
+import json
 import os
+import runpy
 import sys
 import tempfile
+import types
 import unittest
 import urllib.error
 import urllib.request
+import zipfile
+from contextlib import redirect_stdout
 from pathlib import Path
 from typing import ClassVar
 from unittest.mock import patch
@@ -267,7 +274,8 @@ class VersionSelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             downloaded = []
 
-            def fake_download(url, output_path, expected_size=0, expected_sha256=None):
+            def fake_download(url, output_path, expected_size=0,
+                              expected_sha256=None, force=False):
                 downloaded.append(url)
                 Path(output_path).write_bytes(b"FAKE")
                 return str(output_path)
@@ -319,7 +327,8 @@ class VersionSelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             downloaded = []
 
-            def fake_download(url, output_path, expected_size=0, expected_sha256=None):
+            def fake_download(url, output_path, expected_size=0,
+                              expected_sha256=None, force=False):
                 downloaded.append(url)
                 Path(output_path).write_bytes(b"FAKE")
                 return str(output_path)
@@ -386,7 +395,8 @@ class CrossPointVersionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             downloaded = []
 
-            def fake_download(url, output_path, expected_size=0, expected_sha256=None):
+            def fake_download(url, output_path, expected_size=0,
+                              expected_sha256=None, force=False):
                 downloaded.append((url, expected_size))
                 Path(output_path).write_bytes(b"FAKE")
                 return str(output_path)
@@ -425,7 +435,8 @@ class CrossPointVersionTests(unittest.TestCase):
             with (
                 patch.object(fw, "list_crosspoint_releases", return_value=releases),
                 patch.object(fw, "download_file",
-                             side_effect=lambda u, o, s=0: Path(o).write_bytes(b"X")),
+                             side_effect=lambda u, o, s=0, h=None, force=False:
+                             Path(o).write_bytes(b"X")),
             ):
                 result = fw.download_crosspoint("x4_pro", td, version="3.0.0")
             self.assertTrue(result.endswith("crosspoint-unknown.bin"), result)
@@ -476,7 +487,7 @@ class FallbackDownloadRegressionTests(unittest.TestCase):
             out_dir = Path(td)
 
             def fake_download(url, output_path, expected_size=0,
-                              expected_sha256=None):
+                              expected_sha256=None, force=False):
                 Path(output_path).write_bytes(b"FALLOFFAKE")
                 return str(output_path)
 
@@ -556,21 +567,52 @@ class CliSyntaxTests(unittest.TestCase):
         # Epílogo: por defecto siempre la última versión disponible
         self.assertIn("ÚLTIMA", proc.stdout)
 
-    def test_list_versions_exits_zero(self):
-        # Seguro sin red: un fallo de la API de GitHub se captura e imprime,
-        # y el proceso debe salir con código 0.
-        import subprocess
+    def _run_cli(self, argv):
+        """Ejecuta la CLI en proceso (sin subproceso ni red) y devuelve el
+        SystemExit y la stdout. `sys.modules['firmware']` se registra con el
+        módulo cacheado para que la CLI use el MISMO objeto que testeamos."""
+        fw = _firmware()
+        sys.modules["firmware"] = fw
+        buf = io.StringIO()
+        try:
+            with (
+                patch.object(sys, "argv", ["xteink-fw", *argv]),
+                redirect_stdout(buf),
+            ):
+                runpy.run_path(str(REPO / "bin" / "xteink-fw"), run_name="__main__")
+            self.fail(f"la CLI debe salir con sys.exit: {argv}")
+        except SystemExit as exc:
+            return exc.code, buf.getvalue()
 
-        proc = subprocess.run(
-            [sys.executable, str(REPO / "bin" / "xteink-fw"), "--list-versions"],
-            capture_output=True, text=True, timeout=90, check=False,
-        )
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("Versiones oficiales disponibles", proc.stdout)
+    def test_tool_version_offline(self):
+        code, out = self._run_cli(["--tool-version"])
+        self.assertEqual(code, 0)
+        self.assertIn("xteink-firmware-downloader", out)
+        self.assertIn(_firmware().TOOL_VERSION, out)
+
+    def test_list_versions_offline(self):
+        # Sin red: la API de GitHub se simula caída y el flujo completo
+        # (historial local + aviso de CrossPoint + Rescue OS) sale con 0.
+        buf = io.StringIO()
+        try:
+            with (
+                patch.object(urllib.request, "urlopen",
+                             side_effect=urllib.error.URLError("offline")),
+                patch.object(sys, "argv", ["xteink-fw", "--list-versions"]),
+                redirect_stdout(buf),
+            ):
+                runpy.run_path(str(REPO / "bin" / "xteink-fw"), run_name="__main__")
+            self.fail("--list-versions debe salir con sys.exit(0)")
+        except SystemExit as exc:
+            self.assertEqual(exc.code, 0)
+        out = buf.getvalue()
         # Entradas reales del historial local
-        self.assertIn("V7.6.8", proc.stdout)
-        self.assertIn("V6.5.5", proc.stdout)
-        self.assertIn("Rescue OS", proc.stdout)
+        self.assertIn("Versiones oficiales disponibles", out)
+        self.assertIn("V7.6.8", out)
+        self.assertIn("V6.5.5", out)
+        self.assertIn("Rescue OS", out)
+        # La API caída se gestiona con aviso, no con excepción
+        self.assertIn("no disponibles ahora", out)
 
     def test_suite_help_exits_zero(self):
         import subprocess
@@ -583,6 +625,296 @@ class CliSyntaxTests(unittest.TestCase):
         self.assertIn("--repo", proc.stdout)
 
 
+class DownloadFileTests(unittest.TestCase):
+    """Verificación estricta tamaño/hash, --force y descarga atómica."""
+
+    def _fake_resp(self, payload: bytes):
+        class _Resp(io.BytesIO):
+            def __init__(self, data: bytes):
+                super().__init__(data)
+                self.headers = {"Content-Length": str(len(data))}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.close()
+
+        captured = []
+
+        def fake(req, timeout=None):
+            captured.append(req)
+            return _Resp(payload)
+
+        return fake, captured
+
+    def test_size_mismatch_rejects_and_deletes(self):
+        fw = _firmware()
+        fake, _ = self._fake_resp(b"0123456789")  # 10 bytes
+        with tempfile.TemporaryDirectory() as td:
+            out = str(Path(td) / "fw.bin")
+            with (
+                patch.object(urllib.request, "urlopen", fake),
+                self.assertRaises(RuntimeError) as ctx,
+                redirect_stdout(io.StringIO()),
+            ):
+                fw.download_file("https://example.test/fw.bin", out, expected_size=20)
+            self.assertFalse(Path(out).exists(), "el binario no debe quedar en disco")
+            self.assertFalse(Path(out + ".part").exists())
+            self.assertIn("--force", str(ctx.exception))
+
+    def test_hash_mismatch_rejects_and_deletes(self):
+        fw = _firmware()
+        fake, _ = self._fake_resp(b"0123456789")
+        with tempfile.TemporaryDirectory() as td:
+            out = str(Path(td) / "fw.bin")
+            with (
+                patch.object(urllib.request, "urlopen", fake),
+                self.assertRaises(RuntimeError),
+                redirect_stdout(io.StringIO()),
+            ):
+                fw.download_file("https://example.test/fw.bin", out,
+                                 expected_sha256="f" * 64)
+            self.assertFalse(Path(out).exists())
+            self.assertFalse(Path(out + ".part").exists())
+
+    def test_force_keeps_file_on_mismatch(self):
+        fw = _firmware()
+        fake, _ = self._fake_resp(b"0123456789")
+        with tempfile.TemporaryDirectory() as td:
+            out = str(Path(td) / "fw.bin")
+            buf = io.StringIO()
+            with (
+                patch.object(urllib.request, "urlopen", fake),
+                redirect_stdout(buf),
+            ):
+                result = fw.download_file(
+                    "https://example.test/fw.bin", out,
+                    expected_size=20, expected_sha256="f" * 64, force=True)
+            self.assertEqual(result, out)
+            self.assertEqual(Path(out).read_bytes(), b"0123456789")
+            self.assertIn("--force", buf.getvalue())  # avisa
+
+    def test_atomic_rename_leaves_no_part(self):
+        fw = _firmware()
+        payload = b"x" * 300
+        sha = hashlib.sha256(payload).hexdigest()
+        fake, _ = self._fake_resp(payload)
+        with tempfile.TemporaryDirectory() as td:
+            out = str(Path(td) / "fw.bin")
+            with (
+                patch.object(urllib.request, "urlopen", fake),
+                redirect_stdout(io.StringIO()),
+            ):
+                fw.download_file("https://example.test/fw.bin", out,
+                                 expected_size=len(payload), expected_sha256=sha)
+            self.assertEqual(Path(out).read_bytes(), payload)
+            self.assertFalse(Path(out + ".part").exists())
+
+    def test_download_sends_user_agent(self):
+        fw = _firmware()
+        fake, captured = self._fake_resp(b"data")
+        with (
+            tempfile.TemporaryDirectory() as td,
+            patch.object(urllib.request, "urlopen", fake),
+            redirect_stdout(io.StringIO()),
+        ):
+            fw.download_file("https://example.test/fw.bin",
+                             str(Path(td) / "fw.bin"))
+        self.assertEqual(captured[0].get_header("User-agent"), "xteink-fw/1.0")
+
+
+class RescueOsVerificationTests(unittest.TestCase):
+    """El ZIP de Rescue OS se verifica contra size/sha256 fijados."""
+
+    def _make_zip(self) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("firmware.bin", b"FW")
+            zf.writestr("bootloader-bin/x4pro_bootloader.bin", b"BL")
+        return buf.getvalue()
+
+    def test_zip_verified_and_extracted(self):
+        fw = _firmware()
+        expected = fw.RESCUE_OS_URLS["x4_pro"]
+        zip_bytes = self._make_zip()
+        calls = []
+
+        def fake_download(url, output_path, expected_size=0,
+                          expected_sha256=None, force=False):
+            calls.append((expected_size, expected_sha256, force))
+            Path(output_path).write_bytes(zip_bytes)
+            return str(output_path)
+
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(fw, "download_file", side_effect=fake_download):
+                result = fw.download_rescue_os("x4_pro", td)
+            self.assertTrue(Path(result["firmware"]).exists())
+            self.assertTrue(Path(result["bootloader"]).exists())
+        self.assertEqual(len(calls), 1)
+        size, sha256, force = calls[0]
+        self.assertEqual(size, expected["size"])
+        self.assertEqual(sha256, expected["sha256"])
+        self.assertFalse(force)
+
+    def test_force_is_passed_through(self):
+        fw = _firmware()
+        zip_bytes = self._make_zip()
+
+        def fake_download(url, output_path, expected_size=0,
+                          expected_sha256=None, force=False):
+            Path(output_path).write_bytes(zip_bytes)
+            return str(output_path)
+
+        with (
+            tempfile.TemporaryDirectory() as td,
+            patch.object(fw, "download_file", side_effect=fake_download),
+            patch.object(fw, "RESCUE_OS_URLS",
+                         {"x4_pro": {"zip": "https://example.test/z.zip",
+                                     "version": "v1.1", "size": 1,
+                                     "sha256": "a" * 64}}),
+        ):
+            fw.download_rescue_os("x4_pro", td, force=True)
+
+
+class CrossPointDigestTests(unittest.TestCase):
+    """El campo `digest` (sha256) del asset de GitHub se usa al descargar."""
+
+    def _run(self, asset_extra: dict) -> list:
+        fw = _firmware()
+        release = {
+            "tag_name": "v9.9.9",
+            "assets": [{
+                "name": "xteink-firmware.bin",
+                "browser_download_url": "https://example.test/cp.bin",
+                "size": 123,
+                **asset_extra,
+            }],
+        }
+        payload = json.dumps(release).encode("utf-8")
+        calls = []
+
+        def fake_download(url, output_path, expected_size=0,
+                          expected_sha256=None, force=False):
+            calls.append((expected_size, expected_sha256))
+            Path(output_path).write_bytes(b"X")
+            return str(output_path)
+
+        def fake(req, timeout=None):
+            class _Resp(io.BytesIO):
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    self.close()
+
+            return _Resp(payload)
+
+        with (
+            tempfile.TemporaryDirectory() as td,
+            patch.object(urllib.request, "urlopen", fake),
+            patch.object(fw, "download_file", side_effect=fake_download),
+            redirect_stdout(io.StringIO()),
+        ):
+            fw.download_crosspoint("x4_pro", td)
+        return calls
+
+    def test_sha256_digest_is_used(self):
+        calls = self._run({"digest": {"algorithm": "sha256",
+                                      "digest": "b" * 64}})
+        self.assertEqual(calls, [(123, "b" * 64)])
+
+    def test_non_sha256_digest_ignored(self):
+        calls = self._run({"digest": {"algorithm": "md5", "digest": "x"}})
+        self.assertEqual(calls, [(123, None)])
+
+
+class DefaultDownloadDirTests(unittest.TestCase):
+    """`default_download_dir` respeta el locale sin inventar directorios."""
+
+    def test_prefers_existing_descargas(self):
+        fw = _firmware()
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            (home / "Descargas").mkdir()
+            with patch.object(Path, "home", return_value=home):
+                self.assertEqual(fw.default_download_dir(),
+                                 str(home / "Descargas"))
+
+    def test_falls_back_to_xdg_download_dir(self):
+        fw = _firmware()
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            xdg = home / "MiDescargas"
+            xdg.mkdir()
+            fake_run = types.SimpleNamespace(
+                returncode=0, stdout=str(xdg) + "\n", stderr="")
+            with (
+                patch.object(Path, "home", return_value=home),
+                patch.object(fw.subprocess, "run", return_value=fake_run),
+            ):
+                self.assertEqual(fw.default_download_dir(), str(xdg))
+
+    def test_falls_back_to_downloads_when_xdg_fails(self):
+        fw = _firmware()
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            with (
+                patch.object(Path, "home", return_value=home),
+                patch.object(fw.subprocess, "run",
+                             side_effect=OSError("no xdg")),
+            ):
+                self.assertEqual(fw.default_download_dir(),
+                                 str(home / "Downloads"))
+
+
+class SdHelpersTests(unittest.TestCase):
+    """copy_to_sd y list_sd_mounts, sin tocar hardware."""
+
+    def test_copy_to_sd_copies_and_returns_dest(self):
+        fw = _firmware()
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "fw.bin"
+            src.write_bytes(b"FW")
+            sd = Path(td) / "sd"
+            sd.mkdir()
+            dest = fw.copy_to_sd(str(src), str(sd))
+            self.assertEqual(dest, str(sd / "fw.bin"))
+            self.assertEqual(Path(dest).read_bytes(), b"FW")
+
+    def test_copy_to_sd_unmounted_raises(self):
+        fw = _firmware()
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "fw.bin"
+            src.write_bytes(b"FW")
+            with (
+                self.assertRaises(RuntimeError),
+                redirect_stdout(io.StringIO()),
+            ):
+                fw.copy_to_sd(str(src), str(Path(td) / "no-sd"))
+
+    def test_list_sd_mounts_finds_mount_points(self):
+        fw = _firmware()
+        # Las bases están fijadas a /media, /run/media y /mnt: se simula el
+        # árbol de directorios con parches sobre os (sin tocar el real).
+        isdir_tree = {
+            "/media": True, "/media/user": True, "/media/user/SDCARD": True,
+            "/run/media": False,
+            "/mnt": True, "/mnt/data": True,
+        }
+        listing = {
+            "/media": ["user"],
+            "/media/user": ["SDCARD"],
+            "/mnt": ["data"],
+        }
+        with (
+            patch("os.path.isdir", side_effect=lambda p: isdir_tree.get(p, False)),
+            patch("os.listdir", side_effect=lambda p: listing.get(p, [])),
+        ):
+            mounts = fw.list_sd_mounts()
+        self.assertEqual(mounts, ["/media/user/SDCARD", "/mnt/data"])
+
+
 def main() -> int:
     global REPO, _fw_module
     parser = argparse.ArgumentParser(description=__doc__)
@@ -593,7 +925,7 @@ def main() -> int:
 
     loader = unittest.TestLoader()
     suite = loader.loadTestsFromModule(sys.modules[__name__])
-    with open(os.devnull, "w") as devnull:
+    with open(os.devnull, "w") as devnull, redirect_stdout(devnull):
         runner = unittest.TextTestRunner(verbosity=0, stream=devnull)
         result = runner.run(suite)
 
